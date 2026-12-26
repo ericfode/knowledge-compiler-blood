@@ -30,7 +30,7 @@ fn flow(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.Th
             }
             let step = p.steps[p.at]
             flow_text(mut v, "caption", step.narration, w, 17.0, ui.FACE_REGULAR, theme.text_primary)
-            let external = source_link(s.web, s.revision, step.target)
+            let external = s.snapshot.allows(step.target)
             if external || s.positions.contains(step.target) {
                 let file = std.path.file_name(step.target) ?? "source"
                 let text = if external { "↗   $file" } else { "→   Open related page" }

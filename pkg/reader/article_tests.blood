@@ -39,22 +39,23 @@ test "unsupported and malformed links stay inert" {
 }
 
 priv fn sample_article(id: str, body: str) -> Vec<Block> {
-    article(id, body, SAMPLE_WEB, SAMPLE_REV)
+    article(id, body, sample_snapshot())
 }
 
 test "links pin the origin, revision and path in both diagram and article views" {
     let blob = "$SAMPLE_WEB/blob/$SAMPLE_REV"
-    assert source_link(SAMPLE_WEB, SAMPLE_REV, "$blob/lib/hello%20there.ts#L1-L3")
-    assert source_link(SAMPLE_WEB, SAMPLE_REV, "$SAMPLE_WEB/tree/$SAMPLE_REV/vendor/lib")
+    assert sample_snapshot().allows("$blob/lib/hello%20there.ts#L1-L3")
+    assert sample_snapshot().allows("$SAMPLE_WEB/tree/$SAMPLE_REV/vendor/lib")
     for bad in [
         "$blob/", "$blob/../x", "$blob/lib/./x", "$blob/foo/%2E%2e/x", "$blob/%2F../x", "$blob/..%5Cx",
         "$blob/..\\x", "$blob/t\ns", "$blob/foo?raw", "$SAMPLE_WEB/blob/main/test.ts",
         "$SAMPLE_WEB/commit/$SAMPLE_REV", "https://github.com/example/another/blob/$SAMPLE_REV/test.ts"
     ] {
-        assert !source_link(SAMPLE_WEB, SAMPLE_REV, bad)
+        assert !sample_snapshot().allows(bad)
     }
-    let local = article("wiki/sources/core.md", "## [x.ts](repo:/blob/$SAMPLE_REV/x.ts)\n- [Home](../../index.md)", "repo:", SAMPLE_REV)
+    let offline = Snapshot { web: "repo:", revision: SAMPLE_REV.clone() }
+    let local = article("wiki/sources/core.md", "## [x.ts](repo:/blob/$SAMPLE_REV/x.ts)\n- [Home](../../index.md)", offline)
     assert local[0].text == "x.ts" && local[0].target.is_none()
     assert local[1].target == .Some("index.md")
-    assert !source_link("repo:", SAMPLE_REV, "$blob/file.ts")
+    assert !offline.allows("$blob/file.ts")
 }

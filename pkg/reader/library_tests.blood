@@ -3,6 +3,8 @@ namespace reader
 priv const SAMPLE_WEB: str = "https://github.com/example/project"
 priv const SAMPLE_REV: str = "0123456789abcdef0123456789abcdef01234567"
 
+priv fn sample_snapshot() -> Snapshot { Snapshot { web: SAMPLE_WEB.clone(), revision: SAMPLE_REV.clone() } }
+
 priv fn fixture() -> Library {
     let pages: Vec<kc.Page> = [
         kc.Page { id: "wiki/entities/plans.md", title: "Plans", aliases: "", tags: "", headings: "", body: "# Plans\n\n[Orders](../../wiki/sources/orders.md)", links: ["wiki/sources/orders.md"] },
@@ -10,7 +12,7 @@ priv fn fixture() -> Library {
         kc.Page { id: "wiki/sources/orders.md", title: "Orders", aliases: "", tags: "", headings: "", body: "# Orders\n\nReconcile receipts.", links: [] },
         kc.Page { id: "index.md", title: "Example", aliases: "", tags: "", headings: "", body: "# Example\n\nReconcile.", links: [] },
     ]
-    Library.new(move pages, SAMPLE_WEB, SAMPLE_REV, 3, 0)
+    Library.new(move pages, sample_snapshot(), 3, 0)
 }
 
 test "full text hits match the CLI and keys move between them" {

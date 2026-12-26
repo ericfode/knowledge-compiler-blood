@@ -93,7 +93,7 @@ priv fn toolbar(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_
         v.space()
         if s.withheld > 0 && box.w > 1050.0 { label(mut v, "review", "${s.withheld} guides pending review", 12.0, ui.FACE_MEDIUM, theme.warning) }
         if box.w > 1190.0 && s.withheld == 0 { label(mut v, "counts", "${s.entries} entries    /    ${s.pages.len()} pages", 12.5, ui.FACE_REGULAR, theme.text_muted) }
-        let rev = s.revision[0..s.revision.floor_char_boundary(std.num.min(10, s.revision.len()))]
+        let rev = s.snapshot.revision[0..s.snapshot.revision.floor_char_boundary(std.num.min(10, s.snapshot.revision.len()))]
         label(mut v, "revision", if box.w > 970.0 { "Snapshot  ·  $rev" } else { rev.clone() }, 12.5, ui.FACE_MEDIUM, theme.success)
         button(mut v, "graph", "Graph", .Fixed(66.0), s.map.visible, theme, .Graph(.Toggle))
         if s.diagrams.contains(s.pages[s.current].id) {

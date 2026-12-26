@@ -71,7 +71,7 @@ priv fn load(folder: str) -> Option<Library> needs { std.sys.Fs } {
     let entries = try { info.field("entries")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     let withheld = try { info.field("withheld")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     if !kc.valid_web(web) || !kc.valid_hash(revision) { return .None }
-    let s = Library.new(move pages, web, revision, entries, withheld)
+    let s = Library.new(move pages, Snapshot { web, revision }, entries, withheld)
     s.diagrams = std.json.decode<Map<str, kc.Diagram>>(std.sys.Fs.read_text("$folder/diagrams.json") ?? "{}") ?? Map.new()
     .Some(move s)
 }
@@ -104,7 +104,7 @@ priv fn show(mut s: Library, picture: Option<str>, ctx: AskContext) -> u8 needs 
             continue(move speech, move request)
         }
         let waiting = s.ask.pending()
-        let next_request = tick_ask(mut s.ask, move request, ctx, s.pages[s.current].id, s.revision)
+        let next_request = tick_ask(mut s.ask, move request, ctx, s.pages[s.current].id, s.snapshot.revision)
         if waiting && !s.ask.pending() { r.invalidate_all() }
         let was_playing = s.player.playing
         let next = tick_voice(mut s.player, move speech, r.now_ns() / 1_000_000)

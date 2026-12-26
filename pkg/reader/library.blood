@@ -27,8 +27,7 @@ struct Library {
     docs: Vec<kc.Page>
     positions: Map<str, u64>
     titles: bm_command_palette.CommandPalette
-    web: str
-    revision: str
+    snapshot: Snapshot
     entries: u64
     withheld: u64
     shelf: Shelf = .Guides
@@ -42,7 +41,7 @@ struct Library {
     source: Option<str> = .None
 }
 
-fn Library.new(move pages: Vec<kc.Page>, web: str, revision: str, entries: u64, withheld: u64) -> Library {
+fn Library.new(move pages: Vec<kc.Page>, move snapshot: Snapshot, entries: u64, withheld: u64) -> Library {
     let positions = Map.new<str, u64>()
     let titles = bm_command_palette.CommandPalette.new()
     for i in 0..pages.len() {
@@ -54,7 +53,7 @@ fn Library.new(move pages: Vec<kc.Page>, web: str, revision: str, entries: u64, 
     }
     let docs = kc.documents(pages.clone())
     let network = Network.new(pages, positions)
-    let s = Library { network, pages: move pages, docs, positions, titles, web: web.clone(), revision: revision.clone(), entries, withheld }
+    let s = Library { network, pages: move pages, docs, positions, titles, snapshot, entries, withheld }
     s.browse(.Guides)
     if s.hits.is_empty() { s.browse(.Components) }
     if s.hits.is_empty() { s.browse(.Sources) }
@@ -105,7 +104,7 @@ fn Library.update(mut s: Library, move msg: Msg) {
             s.map.hide()
             s.player.playing = false
             s.player.last = .None
-            if source_link(s.web, s.revision, target) {
+            if s.snapshot.allows(target) {
                 s.source = .Some(move target)
             } else if s.positions.lookup(target) is .Some(at) { s.visit(at) }
         }
@@ -174,5 +173,5 @@ priv fn Library.display(mut s: Library, at: u64) {
     s.current = at
     s.cursor = s.hits.find_index({ i => i == at }) ?? 0
     let page = s.pages[at]
-    s.blocks = article(page.id, page.body, s.web, s.revision)
+    s.blocks = article(page.id, page.body, s.snapshot)
 }
