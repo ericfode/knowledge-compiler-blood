@@ -66,15 +66,30 @@ pub fn main() -> u8 {
 }
 
 @derive(std.Json)
-priv struct History { revision: str, pages: Vec<kc.Page> }
+priv struct History {
+    revision: str
+    pages: Vec<kc.Page>
+    diagrams: Map<str, kc.Diagram> = Map.new()
+    prompts: Map<str, str> = Map.new()
+}
 
-priv fn add_history(mut pages: Vec<kc.Page>, revision: str, text: str) {
+priv fn add_history(mut pages: Vec<kc.Page>, mut diagrams: Map<str, kc.Diagram>, mut prompts: Map<str, str>, revision: str, text: str) {
     let .Some(h) = (try std.json.decode<History>(text)).ok() else { return }
     if h.revision != revision { return }
     let seen = Set.new<str>()
     for page in pages { let _ = seen.insert(page.id.clone()) }
     for page in h.pages {
         if !Shelf.History.contains(page.id) || !seen.insert(page.id.clone()) { return }
+    }
+    for page in h.pages {
+        for target in page.links { if !seen.contains(target) { return } }
+        if h.diagrams.get_view(page.id) is .Some(d) {
+            if d.steps.is_empty() || d.steps.any({ step => !page.links.contains(step.target) }) { return }
+        }
+    }
+    for page in h.pages {
+        if h.diagrams.remove(page.id) is .Some(d) { diagrams.insert(page.id.clone(), move d) }
+        if h.prompts.remove(page.id) is .Some(prompt) { prompts.insert(page.id.clone(), move prompt) }
     }
     for page in move h.pages { pages.push(move page) }
 }
@@ -89,9 +104,12 @@ priv fn load(folder: str, history: str) -> Option<Library> needs { std.sys.Fs } 
     let entries = try { info.field("entries")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     let withheld = try { info.field("withheld")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     if !kc.valid_web(web) || !kc.valid_hash(revision) { return .None }
-    if !history.is_empty() { add_history(mut pages, revision, std.sys.Fs.read_text(history) ?? "") }
+    let diagrams = std.json.decode<Map<str, kc.Diagram>>(std.sys.Fs.read_text("$folder/diagrams.json") ?? "{}") ?? Map.new()
+    let prompts = Map.new<str, str>()
+    if !history.is_empty() { add_history(mut pages, mut diagrams, mut prompts, revision, std.sys.Fs.read_text(history) ?? "") }
     let s = Library.new(move pages, Snapshot { web, revision }, entries, withheld)
-    s.diagrams = std.json.decode<Map<str, kc.Diagram>>(std.sys.Fs.read_text("$folder/diagrams.json") ?? "{}") ?? Map.new()
+    s.diagrams = move diagrams
+    s.prompts = move prompts
     .Some(move s)
 }
 
@@ -110,6 +128,15 @@ priv fn show(mut s: Library, picture: Option<str>, ctx: AskContext) -> u8 needs 
             ui.desktop.open_url(url) catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => std.sys.Stdio.eprintln("Cannot open $url")
             }
+        }
+        if s.copy is .Requested {
+            s.copy = .Failed
+            if s.prompts.get_view(s.pages[s.current].id) is .Some(prompt) {
+                let _ = r.with_window(ui.app.MAIN) { mut w =>
+                    if w.clipboard_write(prompt) { s.copy = .Copied }
+                }
+            }
+            r.invalidate_all()
         }
         if picture is .Some(path) {
             frames += 1

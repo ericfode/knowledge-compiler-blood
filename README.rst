@@ -78,9 +78,15 @@ Project history and recurring work
 
 Run ``./library --offline history`` to read Git history for the published
 revision. Reopen ``./library --offline reader`` and choose **History**.
-The timeline, day pages and proposed workers share the native search and
-graph. A new snapshot hides older history until you rebuild it. The reader
-disables Ask Codex on these pages. Use ``KC_HISTORY_PAGES=''`` to hide them.
+Choose **Session examples** or follow a worker's recorded examples. Each
+session with evidence has a description, a generated prompt you can copy
+and a diagram. The diagram follows the first occurrence of each recognized
+action in log order, omitting retries and later repetitions. For sessions
+known only through Git it shows the latest eight linked commits or fewer,
+oldest first. Days list records without evidence as a count.
+A new snapshot hides older history
+until you rebuild it. The reader disables Ask Codex on these pages.
+Use ``KC_HISTORY_PAGES=''`` to hide them.
 
 Each session source requires explicit selection. For example:
 
@@ -118,12 +124,32 @@ root, including its children. The first rule matching any step names the
 proposed worker. Groups overlap. Activity shows attempts; results and
 deployments require separate evidence.
 
+**Graph → Linked** shows the source catalogs, days, workers and related
+sessions around a page. Select a file reference in a session or a diagram
+to open its source catalog. With GitHub links enabled the reader brings
+the matching file to the top before offering the external link.
+Source pages link back to recent sessions. A catalog may cover several
+files; the session page names the specific paths. A read or edit target
+comes from a structured tool field or patch header. Command references
+are inferred from literal arguments to recognized commands. Linked commit
+files come from the diff of a commit bearing a session trailer. None of
+these links proves that a tool succeeded or that the file still has the
+same contents. Only paths present in this snapshot are included. Missing
+arguments, unknown worktrees, computed paths, renames and deletions can
+leave gaps. An optional profile ``activity`` map supplies display text
+for action labels used in descriptions and diagrams.
+
 ``KC_OUT/history.html`` is a standalone explorer with links from patterns
 to example sessions. ``history.json`` contains the same evidence, including
-session IDs, commit subjects and counts. Keep both private. The compiler
-omits session text, tool inputs and outputs. ``history-pages.json`` holds
-the native summaries without session IDs. Only ``KC_INCLUDE_HISTORY=1
-./bundle OUTPUT_DIRECTORY`` includes those summaries in a Mac bundle.
+session IDs, file paths, commit subjects and counts. Keep both private.
+The compiler omits conversation text, raw commands, diffs and tool output.
+Example prompts are suggestions generated locally from recorded actions,
+file paths and the project profile. ``history-pages.json`` holds the native
+pages and diagrams without session IDs. Only ``KC_INCLUDE_HISTORY=1
+./bundle OUTPUT_DIRECTORY`` includes that supplement in a Mac bundle.
+Search the native reader for a reference such as ``session-0042`` from
+the HTML or JSON report. These numbers belong to one compilation and may
+change when more logs are collected.
 
 What the graph means
 --------------------

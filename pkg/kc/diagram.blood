@@ -6,6 +6,7 @@ pub struct Step {
     pub narration: str
     pub target: str
     pub operation: str = ""
+    @std.Json(omit_empty: true) pub file: str = ""
 }
 
 @derive(std.Json)

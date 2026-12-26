@@ -148,7 +148,7 @@ fn Camera.project(c: Camera, network: Network, selected: u64, size: ui.Size) -> 
         }
         let z = if c.scope == .Linked && i == 0 { 0.0 } else { node.z }
         let f: f32 = if c.depth { 0.84 + (z * cos - x * sin) * 0.24 } else { 1.0 }
-        let base: f32 = match node.kind { .Index => 6.0, .Component => 4.9, .Guide => 4.1, .Source => 2.65 }
+        let base: f32 = match node.kind { .Index => 6.0, .Component => 4.9, .Guide | .History => 4.1, .Source => 2.65, .Session => 1.65 }
         let boost: f32 = if c.scope == .Linked && count < 30.0 { 3.0 } else { 0.0 }
         dots[index] = Dot {
             x: cx + c.dx + (cx - 30.0) * (x * cos + z * sin) * c.zoom * f

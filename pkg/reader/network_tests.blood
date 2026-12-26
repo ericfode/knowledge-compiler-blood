@@ -26,6 +26,23 @@ test "network keeps page order and one undirected edge per distinct resolved lin
     assert g.nodes[1].weight == 1.0 && g.nodes[2].weight < 1.0
 }
 
+test "worker links do not move a session away from the day it belongs to" {
+    let day = "wiki/history/2026-01-01.md"
+    let session = "wiki/history/session-0001.md"
+    let worker = "wiki/history/worker-0.md"
+    let pages: Vec<kc.Page> = [
+        graph_page(day, [session.clone()]), graph_page(worker, []),
+        graph_page(session, [day.clone(), worker.clone()])
+    ]
+    pages[0].tags = "history\ndaily activity"
+    let linked = network(pages)
+    pages[2].links = []
+    let separate = network(pages)
+    assert linked.nodes[2].neighbors == [0, 1]
+    assert linked.nodes[2].x == separate.nodes[2].x
+    assert linked.nodes[2].y == separate.nodes[2].y
+}
+
 test "empty and isolated pages have a deterministic bounded layout" {
     assert network([]).nodes.is_empty()
     let single = network([graph_page("index.md", [])])

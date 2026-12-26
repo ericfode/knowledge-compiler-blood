@@ -24,7 +24,7 @@ struct Edge {
 }
 
 @derive(Copy, Eq)
-enum Category { Index, Component, Guide, Source }
+enum Category { Index, Component, Guide, Source, History, Session }
 
 fn Network.new(pages: Vec<kc.Page>, positions: Map<str, u64>) -> Network {
     let nodes: Vec<Vertex> = []
@@ -49,7 +49,7 @@ fn Network.new(pages: Vec<kc.Page>, positions: Map<str, u64>) -> Network {
             if relation == .Page { edges.push(Edge { a: i, b: j }) }
         }
     }
-    pack(mut nodes)
+    pack(mut nodes, pages)
     Network { nodes, edges, packages, dependencies }
 }
 
@@ -57,6 +57,8 @@ priv fn Category.of(path: str) -> Category {
     if path == "index.md" { return .Index }
     if path.starts_with("wiki/entities/") { return .Component }
     if path.starts_with("wiki/sources/") { return .Source }
+    if path.starts_with("wiki/history/session-") { return .Session }
+    if Shelf.History.contains(path) { return .History }
     .Guide
 }
 
@@ -67,7 +69,7 @@ priv struct Cluster {
     r: f32
 }
 
-priv fn pack(mut nodes: Vec<Vertex>) {
+priv fn pack(mut nodes: Vec<Vertex>, pages: Vec<kc.Page>) {
     let hubs: Vec<u64> = []
     let satellites = Vec.filled<Vec<u64>>(nodes.len(), [])
     let placed: Vec<Cluster> = []
@@ -80,7 +82,11 @@ priv fn pack(mut nodes: Vec<Vertex>) {
             continue
         }
         let hub = i
-        if node.kind != .Component {
+        if node.kind == .Session {
+            for j in node.neighbors {
+                if nodes[j].kind == .History && pages[j].tags == "history\ndaily activity" { hub = j; break }
+            }
+        } else if node.kind != .Component && node.kind != .History {
             for j in node.neighbors {
                 if nodes[j].kind == .Component { hub = j; break }
             }

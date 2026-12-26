@@ -55,19 +55,23 @@ def action(tool, args, labels):
         return "merge" if tool.startswith("merge") else "pull-request"
     if tool not in ("run_command", "bash", "shell_command", "shell", "commandexecution"):
         return None
-    command = args.get("command") or args.get("CommandLine") or ""
-    if not isinstance(command, str):
-        return None
-    if re.match(r"^(?:/[^ ]+/)?(?:zsh|bash|sh) -l?c ", command):
-        try:
-            command = shlex.split(command)[2]
-        except (ValueError, IndexError):
-            return None
-    command = re.sub(r"^(?:[A-Z_][A-Z_0-9]*=\S+\s+)*", "", command.strip())
+    command = shell_text(args)
     for pattern, name in COMMANDS:
         if re.match("(?:" + pattern + r")(?=\s|$|[;&|])", command):
             return name
     return None
+
+
+def shell_text(args):
+    command = args.get("command") or args.get("CommandLine") or ""
+    if not isinstance(command, str):
+        return ""
+    if re.match(r"^(?:/[^ ]+/)?(?:zsh|bash|sh) -l?c ", command):
+        try:
+            command = shlex.split(command)[2]
+        except (ValueError, IndexError):
+            return ""
+    return re.sub(r"^(?:[A-Z_][A-Z_0-9]*=\S+\s+)*", "", command.strip())
 
 
 COMMANDS = [
@@ -84,6 +88,70 @@ COMMANDS = [
 ]
 
 
+def targets(tool, args, step):
+    if tool == "filechange":
+        for change in args.get("changes") or []:
+            if isinstance(change, dict):
+                yield "edit", change.get("path")
+    elif tool in ("apply_patch", "patch"):
+        patch = args.get("patchText") or args.get("patch") or args.get("input")
+        if isinstance(patch, str):
+            for name in re.findall(r"^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$", patch, re.M):
+                yield "edit", name
+    elif tool in ("run_command", "bash", "shell_command", "shell", "commandexecution"):
+        for part in args.get("commandActions") or []:
+            if isinstance(part, dict) and part.get("type") == "read":
+                yield "read", part.get("path")
+        if step in ("read", "test", "review", "check", "gate"):
+            command = shell_text(args)
+            if any(ch in command for ch in "\n`$<>"):
+                return
+            try:
+                words = shlex.split(re.split(r"[;|&]", command, maxsplit=1)[0], comments=True)
+            except ValueError:
+                return
+            if not words or "-C" in words or "--cwd" in words:
+                return
+            if words[0] in ("grep", "rg", "sed") or words[:2] == ["git", "grep"]:
+                words = words[-2:] if len(words) > 2 and not words[-2].startswith("-") else []
+            for word in words[1:]:
+                if not word.startswith("-"):
+                    yield "command", word
+    elif step in ("read", "edit"):
+        for key in ("file_path", "path", "Path", "filePath", "AbsolutePath", "TargetFile"):
+            if key in args:
+                yield step, args[key]
+                return
+
+
+def local_path(text):
+    if not isinstance(text, str) or not text or "\0" in text:
+        return None
+    if text.startswith("file:"):
+        uri = urlsplit(text)
+        if uri.netloc or uri.query or uri.fragment:
+            return None
+        text = unquote(uri.path)
+    if not text or text.startswith("~") or "\0" in text:
+        return None
+    return Path(text)
+
+
+def path_in_snapshot(text, cwd, trees, catalog):
+    path = local_path(text)
+    if path is None or ".." in path.parts:
+        return None
+    if not path.is_absolute():
+        if cwd is None:
+            return None
+        path = cwd / path
+    for parent in path.parents:
+        if parent in trees:
+            name = str(path.relative_to(parent))
+            return name if name in catalog else None
+    return None
+
+
 class Record:
     def __init__(self, source, key, at, parent="", coverage="metadata"):
         if not re.fullmatch(r"[\w-]{1,128}", key) or (parent and not re.fullmatch(r"[\w-]{1,128}", parent)):
@@ -96,6 +164,34 @@ class Record:
         self.starts = []
         self.last = None
         self.links = []
+        self.files = Counter()
+        self.flow = {}
+        self.results = Counter()
+        self.subjects = {}
+
+    def observe(self, at, tool, args, sources, tree, status=""):
+        if isinstance(args, str) and tool in ("patch", "apply_patch"):
+            args = {"input": args}
+        step = action(tool, args, sources.labels)
+        if not step:
+            return
+        self.add(at, step)
+        tool = tool.lower()
+        base = args.get("cwd") or args.get("workdir") or args.get("Cwd")
+        cwd = local_path(base) if base else tree
+        if cwd and not cwd.is_absolute():
+            cwd = tree / cwd if tree and ".." not in cwd.parts else None
+        seen = {}
+        for kind, raw in targets(tool, args, step):
+            name = path_in_snapshot(raw, cwd, sources.roots, sources.catalog)
+            if name and name not in seen:
+                seen[name] = kind
+                self.files[kind, name] += 1
+        if status in ("completed", "failed", "error") and step in ("edit", "test", "check", "gate"):
+            self.results[step, "completed" if status == "completed" else "failed"] += 1
+        if step not in self.flow:
+            name = next(iter(seen), "")
+            self.flow[step] = dict(action=step, date=day(millis(at)), path=name, kind=seen.get(name, ""))
 
     def add(self, at, step):
         if not step:
@@ -128,10 +224,12 @@ class Sources:
     def __init__(self, repo, trees, origin, labels, home):
         self.repo = repo
         self.trees = set(trees)
+        self.roots = set(self.trees)
         self.origin = github(origin)
         self.labels = labels
         self.home = home
         self.skipped = Counter()
+        self.catalog = {}
 
     def codex(self):
         folder = self.home / ".codex"
@@ -150,13 +248,16 @@ class Sources:
                     self.skipped["codexGuardian"] += 1
                     continue
                 row = Record("codex", key, at * 1000, info.get("thread_spawn", {}).get("parent_thread_id"))
+                tree = Path(cwd)
+                if tree.is_absolute() and tree != Path("/"):
+                    self.roots.add(tree)
                 for kind, stamp, text in history.execute(
                     """SELECT item_type, created_at_ms, item_json FROM thread_items
                        WHERE thread_id=? AND item_type IN ('mcpToolCall','commandExecution','fileChange')
                        ORDER BY rollout_ordinal""", (key,)
                 ):
                     item = json.loads(text)
-                    row.add(stamp, action(item.get("tool", kind), item.get("arguments") or item, self.labels))
+                    row.observe(stamp, item.get("tool", kind), item.get("arguments") or item, self, tree, item.get("status"))
                 yield row
 
     def claude(self):
@@ -178,7 +279,7 @@ class Sources:
                             row = Record("claude", path.stem, part["timestamp"])
                         if part.get("type") == "assistant" and part.get("uuid") not in seen:
                             seen.add(part.get("uuid"))
-                            add_blocks(row, part["timestamp"], part["message"].get("content"), self.labels)
+                            add_blocks(row, part["timestamp"], part["message"].get("content"), self, tree)
                 if row:
                     yield row
                 else:
@@ -189,8 +290,15 @@ class Sources:
         with database(folder / "conversation_summaries.db") as index:
             entries = list(index.execute("""SELECT conversation_id,workspace_uris,parent_conversation_id,last_modified_time
                                              FROM conversation_summaries"""))
-        known = {key for key, uris, _, _ in entries if any(self.workspace(uri) for uri in json.loads(uris or "[]"))}
-        while extra := {key for key, uris, parent, _ in entries if parent in known and not json.loads(uris or "[]")} - known:
+        known = {}
+        for key, uris, _, _ in entries:
+            paths = json.loads(uris or "[]")
+            matches = [local_path(uri) for uri in paths if self.workspace(uri)]
+            if matches:
+                self.roots.update(matches)
+                known[key] = matches[0] if len(paths) == 1 else None
+        while extra := {key: known[parent] for key, uris, parent, _ in entries
+                        if parent in known and key not in known and not json.loads(uris or "[]")}:
             known.update(extra)
         for key, _, parent, at in entries:
             if key not in known:
@@ -199,7 +307,7 @@ class Sources:
             path = folder / "conversations" / (key + ".db")
             if path.is_file():
                 with database(path) as db:
-                    for (metadata,) in db.execute("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx"):
+                    for metadata, payload in db.execute("SELECT metadata, step_payload FROM steps WHERE metadata IS NOT NULL ORDER BY idx"):
                         try:
                             data = fields(metadata)
                             time = fields(data[1])[1] * 1000
@@ -208,7 +316,10 @@ class Sources:
                                 call = fields(data[4])
                                 args = json.loads(call.get(3, b"{}") or b"{}")
                                 if isinstance(args, dict):
-                                    row.add(time, action(call[2].decode(), args, self.labels))
+                                    tool = call[2].decode()
+                                    if not args and tool in ("read_file", "edit_file", "write_file"):
+                                        args = antigravity_path(payload)
+                                    row.observe(time, tool, args, self, known[key])
                         except (IndexError, ValueError, TypeError, KeyError):
                             self.skipped["antigravityUnknownSteps"] += 1
             yield row
@@ -244,9 +355,22 @@ class Sources:
             if thread["id"] != key:
                 raise ValueError("Wrong thread")
             row.at = millis(thread["created"])
+            initial = (thread.get("env") or {}).get("initial") or {}
+            trees = initial.get("trees") or []
+            verified = set()
+            for tree in trees:
+                url = (tree.get("repository") or {}).get("url")
+                path = local_path(tree.get("uri"))
+                if url and github(url) == self.origin and path and path.is_absolute() and path != Path("/"):
+                    verified.add(path)
+            scope = Sources(self.repo, verified, "", self.labels, self.home)
+            scope.catalog = self.catalog
+            cwd = local_path(initial.get("workingDirectory"))
+            if not cwd and len(trees) == len(verified) == 1:
+                cwd = next(iter(verified))
             for message in thread["messages"]:
                 if message["role"] == "assistant":
-                    add_blocks(row, message.get("createdAt") or row.at, message["content"], self.labels)
+                    add_blocks(row, message.get("createdAt") or row.at, message["content"], scope, cwd)
             yield row
 
     def opencode(self):
@@ -257,18 +381,34 @@ class Sources:
             if session["projectID"] != project or (project == "global" and Path(session["location"]["directory"]) not in self.trees):
                 continue
             row = Record("opencode", session["id"], session["time"]["created"], session.get("parentID"))
+            tree = local_path(session["location"]["directory"])
+            if tree and tree.is_absolute() and tree != Path("/"):
+                self.roots.add(tree)
             for message in pages(cli, "session.message.list", "sessionID=" + session["id"]):
                 for part in message.get("content", []):
                     if part["type"] == "tool":
-                        row.add(message["time"]["created"], action(part["name"], part["state"].get("input") or {}, self.labels))
+                        state = part["state"]
+                        row.observe(message["time"]["created"], part["name"], state.get("input") or {}, self, tree, state.get("status"))
             yield row
 
 
-def add_blocks(row, stamp, blocks, labels):
+def add_blocks(row, stamp, blocks, sources, tree):
     if isinstance(blocks, list):
         for part in blocks:
             if part.get("type") == "tool_use":
-                row.add(stamp, action(part["name"], part.get("input") or {}, labels))
+                row.observe(stamp, part["name"], part.get("input") or {}, sources, tree)
+
+
+def antigravity_path(payload):
+    try:
+        target = fields(fields(fields(fields(payload)[140])[2])[3])[9]
+        item = fields(target)
+        uri = fields(item.get(2) or item[4])[1].decode()
+        if uri.startswith("file:///"):
+            return {"Path": uri}
+    except (IndexError, TypeError, ValueError, AttributeError, KeyError):
+        pass
+    return {}
 
 
 def request(*args):
@@ -276,19 +416,28 @@ def request(*args):
 
 
 def pages(cli, method, scope):
-    seen = set()
+    cursors = set()
+    identifiers = set()
     params = ["--param", scope, "--param", "limit=50", "--param", "order=asc"]
     while True:
         page = request(cli, "api", method, *params)
-        if not page["data"]:
+        added = False
+        for item in page["data"]:
+            key = item.get("id") if isinstance(item, dict) else None
+            if key is not None:
+                if key in identifiers:
+                    continue
+                identifiers.add(key)
+            added = True
+            yield item
+        if not added:
             return
-        yield from page["data"]
         cursor = page["cursor"].get("next")
         if not cursor:
             return
-        if cursor in seen:
+        if cursor in cursors:
             raise ValueError("Repeated OpenCode cursor")
-        seen.add(cursor)
+        cursors.add(cursor)
         params = ["--param", scope, "--param", "cursor=" + cursor]
 
 

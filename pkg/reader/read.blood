@@ -21,6 +21,10 @@ fn reading(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme
                         let rule = v.style(ui.Style { bg: .Some(ink(theme.border_subtle)) })
                         v.rect("rule$i", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
                         label(mut v, key, block.text, 17.0, ui.FACE_SEMIBOLD, theme.text_primary)
+                        if block.text == "Example prompt · generated" && s.prompts.contains(page.id) {
+                            let caption = match s.copy { .Ready | .Requested => "Copy prompt", .Copied => "Copied", .Failed => "Retry copy" }
+                            button(mut v, "copy", caption, .Fixed(116.0), true, theme, .CopyPrompt)
+                        }
                     }
                     .Link => {
                         if block.target is .Some(target) {

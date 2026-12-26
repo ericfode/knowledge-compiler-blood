@@ -42,6 +42,17 @@ fn article(id: str, body: str, snapshot: Snapshot) -> Vec<Block> {
 
 priv fn article_target(id: str, address: str, snapshot: Snapshot) -> Option<str> {
     if snapshot.allows(address) { return .Some(address.clone()) }
+    if Shelf.History.contains(id) && address.contains("#") {
+        let parts = address.split("#")
+        if parts.len() != 2 || !snapshot.allows(parts[1]) { return .None }
+        let .Some(catalog) = internal_link(id, parts[0]) else { return .None }
+        if !Shelf.Sources.contains(catalog) { return .None }
+        return .Some("$catalog#${parts[1]}")
+    }
+    internal_link(id, address)
+}
+
+priv fn internal_link(id: str, address: str) -> Option<str> {
     if !address.ends_with(".md") || address.contains(":") || address.starts_with("/") { return .None }
     let link = std.path.normalize(std.path.join(std.path.parent(id) ?? "", address))
     if link == "index.md" || link.starts_with("wiki/") { .Some(move link) } else { .None }

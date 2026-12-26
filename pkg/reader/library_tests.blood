@@ -38,10 +38,12 @@ test "history is searchable only for the matching revision and stays outside mod
     let history = History { revision: SAMPLE_REV.clone(), pages: [
         kc.Page { id: "wiki/history/timeline.md", title: "Timeline", aliases: "", tags: "history\ntimeline", headings: "", body: "Workers", links: [] }
     ] }
-    add_history(mut pages, "stale", std.json.encode(history))
+    let diagrams = Map.new<str, kc.Diagram>()
+    let prompts = Map.new<str, str>()
+    add_history(mut pages, mut diagrams, mut prompts, "stale", std.json.encode(history))
     assert pages.len() == 4
-    add_history(mut pages, SAMPLE_REV, std.json.encode(history))
-    add_history(mut pages, SAMPLE_REV, std.json.encode(history))
+    add_history(mut pages, mut diagrams, mut prompts, SAMPLE_REV, std.json.encode(history))
+    add_history(mut pages, mut diagrams, mut prompts, SAMPLE_REV, std.json.encode(history))
     assert pages.len() == 5
     let s = Library.new(move pages, sample_snapshot(), 3, 0)
     s.update(.Browse(.History))
@@ -50,6 +52,86 @@ test "history is searchable only for the matching revision and stays outside mod
     assert s.current == 4
     s.update(.Ask(.Toggle))
     assert !s.ask.visible
+}
+
+test "a session diagram leads to its source and the catalog links back without leaking the prompt" {
+    let pages = fixture().pages
+    let id = "wiki/history/session-0001.md"
+    let source = "wiki/sources/orders.md"
+    let history = History { revision: SAMPLE_REV.clone(), pages: [
+        kc.Page { id: id.clone(), title: "Read orders", aliases: "", tags: "history\nsession", headings: "", body: "[Orders](../sources/orders.md)", links: [source.clone()] }
+    ] }
+    let prompts = Map.new<str, str>()
+    let diagrams = Map.new<str, kc.Diagram>()
+    history.prompts.insert(id.clone(), "Check orders")
+    history.prompts.insert(source.clone(), "Untrusted")
+    history.diagrams.insert(id.clone(), kc.Diagram {
+        title: "History", steps: [kc.Step { title: "Read", narration: "Read orders", target: source.clone() }]
+    })
+    add_history(mut pages, mut diagrams, mut prompts, SAMPLE_REV, std.json.encode(history))
+    assert diagrams.len() == 1 && prompts.len() == 1 && !prompts.contains(source)
+    let s = Library.new(move pages, sample_snapshot(), 3, 0)
+    s.diagrams = move diagrams
+    s.prompts = move prompts
+    s.update(.Follow(id.clone()))
+    assert s.network.nodes[s.current].kind == .Session && s.blocks[0].target == .Some(source)
+    s.update(.Graph(.Toggle))
+    assert s.map.scope == .Linked
+    s.update(.CopyPrompt)
+    assert s.copy is .Requested
+    s.update(.Playback(.Diagram))
+    assert s.player.steps.len() == 1 && !s.map.visible
+    let target = s.player.steps[0].target.clone()
+    s.update(.Follow(move target))
+    assert s.current == 2 && s.copy is .Ready && s.blocks[1].target == .Some(id)
+    s.update(.CopyPrompt)
+    assert s.copy is .Ready
+}
+
+test "unresolved history diagram targets reject the whole supplement" {
+    let pages = fixture().pages
+    let history = History { revision: SAMPLE_REV.clone(), pages: [graph_page("wiki/history/a", [])] }
+    history.diagrams.insert("wiki/history/a", kc.Diagram {
+        title: "History", steps: [kc.Step { title: "Open", narration: "Open", target: "wiki/sources/missing" }]
+    })
+    let prompts = Map.new<str, str>()
+    let diagrams = Map.new<str, kc.Diagram>()
+    add_history(mut pages, mut diagrams, mut prompts, SAMPLE_REV, std.json.encode(history))
+    assert pages.len() == 4 && diagrams.is_empty()
+}
+
+test "a session reference opens just that record even if another page mentions it" {
+    let pages = fixture().pages
+    pages.push(graph_page("wiki/history/session-0001.md", []))
+    pages.push(graph_page("wiki/history/session-0002.md", []))
+    pages[0].title = "session-0002"
+    let s = Library.new(move pages, sample_snapshot(), 3, 0)
+    s.update(.Input(" Session-0002 "))
+    assert s.hits == [5] && s.current == 5 && !s.fuzzy
+}
+
+test "a session file link highlights the exact file in its catalog before opening anything externally" {
+    let pages = fixture().pages
+    let url = "$SAMPLE_WEB/blob/$SAMPLE_REV/y.ts"
+    pages[2].body = "## [x.ts]($SAMPLE_WEB/blob/$SAMPLE_REV/x.ts)\n## [y.ts]($url)\nTypeScript · 8 lines"
+    let id = "wiki/history/session-0001.md"
+    pages.push(kc.Page { id: id.clone(), title: "Example", aliases: "", tags: "history", headings: "",
+        body: "[Read y.ts](../sources/orders.md#$url)\n[Other](../sources/orders.md#https://example.org/x)", links: ["wiki/sources/orders.md"] })
+    let s = Library.new(move pages, sample_snapshot(), 3, 0)
+    s.update(.Follow(move id))
+    assert s.blocks[1].target.is_none()
+    let target = s.blocks[0].target.clone() ?? ""
+    let step = kc.Step { title: "Read", narration: "Read y", target: "wiki/sources/orders.md", file: url.clone() }
+    let .Some((label, destination)) = s.evidence(step) else { assert false; return }
+    assert label == "→   y.ts" && destination == target
+    step.file = "$SAMPLE_WEB/blob/$SAMPLE_REV/z.ts"
+    assert s.evidence(step).is_none()
+    step.file = "https://example.org/x"
+    assert s.evidence(step).is_none()
+    s.update(.Follow(move destination))
+    assert s.current == 2 && s.source.is_none()
+    assert s.blocks[0].text == "y.ts" && s.blocks[0].target == .Some(url)
+    assert s.blocks[1].text == "TypeScript · 8 lines"
 }
 
 test "Bloodmagic finds abbreviated titles when no full text terms match" {
