@@ -9,6 +9,7 @@ pub struct Page {
     pub headings: str
     pub body: str
     pub links: Vec<str>
+    pub package_info: Option<PackageInfo> = .None
 }
 
 @derive(std.Json)
@@ -24,6 +25,7 @@ priv struct File {
     priv kind: str
     priv lines: u64
     priv facts: Facts
+    priv declaration: Option<Declaration> = .None
 }
 
 @derive(std.Json)
@@ -126,5 +128,5 @@ priv fn assess(entry: Entry, bytes: [u8]) -> File {
     let kind = if path.ends_with(".ts") { "TypeScript" } else if path.ends_with(".blood") { "Blood" }
         else if path.ends_with(".md") { "Markdown" } else if path.ends_with(".sql") { "SQL" }
         else if path.ends_with(".sh") || entry.mode == "100755" { "script" } else { "text" }
-    File { entry: entry.clone(), kind, lines: text.lines().len(), facts: extract(entry.path, text) }
+    File { entry: entry.clone(), kind, lines: text.lines().len(), facts: extract(path, text), declaration: Declaration.parse(path, text) }
 }

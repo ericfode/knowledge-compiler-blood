@@ -54,6 +54,7 @@ fn Library.new(move pages: Vec<kc.Page>, move snapshot: Snapshot, entries: u64, 
     let docs = kc.documents(pages.clone())
     let network = Network.new(pages, positions)
     let s = Library { network, pages: move pages, docs, positions, titles, snapshot, entries, withheld }
+    if s.network.packages.len() > 1 { s.map.scope = .Packages }
     s.browse(.Guides)
     if s.hits.is_empty() { s.browse(.History) }
     if s.hits.is_empty() { s.browse(.Components) }
@@ -73,7 +74,18 @@ fn Library.update(mut s: Library, move msg: Msg) {
                 if s.ask.visible { s.ask.update(.Toggle) }
             }
             if s.map.handle(action) is .Some(at) {
+                if s.map.scope == .Packages && s.query.is_empty() { s.browse(.Components) }
                 s.visit(at)
+            }
+            if s.map.visible && s.map.scope == .Packages && Shelf.Sources.contains(s.pages[s.current].id) {
+                if action is .Toggle {
+                    s.map.scope = .Linked
+                    s.map.fit()
+                } else if action is .Scope {
+                    for at in s.network.nodes[s.current].neighbors {
+                        if s.network.packages.contains(at) { s.visit(at); break }
+                    }
+                }
             }
         }
         .Ask { action } => {
@@ -116,7 +128,12 @@ fn Library.update(mut s: Library, move msg: Msg) {
         }
     }
     if !graph { s.map.clicked = .None }
-    if s.current != previous && (!graph || s.map.linked) { s.map.fit() }
+    if s.current != previous && (!graph || s.map.scope == .Linked) {
+        if s.map.visible && s.map.scope == .Packages && !s.network.packages.contains(s.current) {
+            s.map.scope = .Linked
+        }
+        s.map.fit()
+    }
 }
 
 fn Shelf.name(s: Shelf) -> str {

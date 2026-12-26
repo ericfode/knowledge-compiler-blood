@@ -20,7 +20,7 @@ pub fn main() -> u8 {
         while i < args.len() {
             if args[i] == "--graph" || args[i] == "--linked" || args[i] == "--3d" {
                 if !s.map.visible { s.update(.Graph(.Toggle)) }
-                if args[i] == "--linked" { s.update(.Graph(.Scope(true))) }
+                if args[i] == "--linked" { s.update(.Graph(.Scope(.Linked))) }
                 if args[i] == "--3d" { s.update(.Graph(.Depth)) }
                 i += 1
                 continue

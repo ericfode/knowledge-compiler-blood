@@ -1,11 +1,11 @@
 {
   "title": "Why do two page links draw one line?",
-  "summary": "The reader draws one line between two pages even when both pages point to each other.",
-  "body": "Network.new creates a vertex for every page before following any links. It looks up each target by page ID. A missing page, a self-reference or an out-of-range position contributes no edge. The first valid link records both pages as neighbors and appends one edge. When the reader encounters the reverse link, the neighbor check succeeds and it skips the duplicate. This also lets Linked view find a page whose only connection is an incoming link.",
+  "summary": "The reader draws one line for reciprocal page links. Package dependency arrows keep their direction.",
+  "body": "Network.new creates a vertex for every page before following any links. It looks up each target by page ID and skips missing pages, self-references and out-of-range positions. The first ordinary link records both pages as neighbors and adds one line. When the reader encounters the reverse link, the neighbor check skips the duplicate. Linked view can therefore find a page whose only connection is an incoming link. The reader records package dependencies before that check so a test dependency can point back to a package that already depends on it.",
   "sources": [
-    {"path": "pkg/reader/network.blood", "first": 26, "last": 34, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"},
-    {"path": "pkg/reader/network.blood", "first": 35, "last": 38, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"},
-    {"path": "pkg/reader/network.blood", "first": 39, "last": 45, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"}
+    {"path": "pkg/reader/network.blood", "first": 29, "last": 39, "blob": "b26be3ad8f5ce7b7f0dc324f1b0b13ac16dd463b"},
+    {"path": "pkg/reader/network.blood", "first": 40, "last": 46, "blob": "b26be3ad8f5ce7b7f0dc324f1b0b13ac16dd463b"},
+    {"path": "pkg/reader/network.blood", "first": 47, "last": 53, "blob": "b26be3ad8f5ce7b7f0dc324f1b0b13ac16dd463b"}
   ],
   "steps": [
     {"title": "Create a vertex for each page", "narration": "Imagine a guide and a source page. Both get a place in the graph before the reader looks at their links.", "source": 1},

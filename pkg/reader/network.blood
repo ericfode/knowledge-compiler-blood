@@ -3,6 +3,8 @@ namespace reader
 struct Network {
     nodes: Vec<Vertex>
     edges: Vec<Edge>
+    packages: Map<u64,kc.PackagePoint>
+    dependencies: Vec<Edge>
 }
 
 struct Vertex {
@@ -18,6 +20,7 @@ struct Vertex {
 struct Edge {
     a: u64
     b: u64
+    relation: kc.Relation = .Page
 }
 
 @derive(Copy, Eq)
@@ -26,6 +29,8 @@ enum Category { Index, Component, Guide, Source }
 fn Network.new(pages: Vec<kc.Page>, positions: Map<str, u64>) -> Network {
     let nodes: Vec<Vertex> = []
     let edges: Vec<Edge> = []
+    let dependencies: Vec<Edge> = []
+    let packages = kc.package_layout(pages, positions)
     for page in pages {
         let kind = Category.of(page.id)
         let digest = std.crypto.sha256(std.bytes.of_str(page.id))
@@ -35,14 +40,17 @@ fn Network.new(pages: Vec<kc.Page>, positions: Map<str, u64>) -> Network {
     for i in 0..pages.len() {
         for target in pages[i].links {
             let .Some(j) = positions.lookup(target) else { continue }
-            if j == i || j >= pages.len() || nodes[i].neighbors.contains(j) { continue }
+            if j == i || j >= pages.len() { continue }
+            let relation = pages[i].relation(target)
+            if relation != .Page && packages.contains(j) { dependencies.push(Edge { a: i, b: j, relation }) }
+            if nodes[i].neighbors.contains(j) { continue }
             nodes[i].neighbors.push(j)
             nodes[j].neighbors.push(i)
-            edges.push(Edge { a: i, b: j })
+            if relation == .Page { edges.push(Edge { a: i, b: j }) }
         }
     }
     pack(mut nodes)
-    Network { nodes, edges }
+    Network { nodes, edges, packages, dependencies }
 }
 
 priv fn Category.of(path: str) -> Category {

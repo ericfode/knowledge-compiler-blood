@@ -26,6 +26,9 @@ priv struct Graph {
 priv struct Graph.Node {
     priv id: str,
     priv label: str,
+    priv package_name: str,
+    priv package_x: f64,
+    priv package_y: f64,
     priv group: str,
     priv tags: Vec<str>,
     priv aliases: Vec<str>,
@@ -40,6 +43,7 @@ priv struct Graph.Node {
 priv struct Graph.Edge {
     priv source: str,
     priv target: str
+    priv relation: str
 }
 
 priv fn Graph.from_pages(pages: Vec<Page>, revision: str, web: str) -> Graph {
@@ -54,18 +58,23 @@ priv fn Graph.from_pages(pages: Vec<Page>, revision: str, web: str) -> Graph {
             let .Some(index) = indices.lookup(link) else { continue }
             if link == page.id || !seen.insert(index) { continue }
             targets.push(index)
-            edges.push(Graph.Edge { source: page.id.clone(), target: link.clone() })
+            let relation = match page.relation(link) { .Page => "page", .Dependency => "dependency", .Test => "test" }
+            edges.push(Graph.Edge { source: page.id.clone(), target: link.clone(), relation })
         }
         adjacency.push(move targets)
     }
     let ranks = Graph.pagerank(adjacency)
+    let positions = package_layout(pages, indices)
     let nodes: Vec<Graph.Node> = []
     for i in 0..pages.len() {
         let page = pages[i]
         let group = Graph.category(page.id)
         let (x, y, z) = Graph.position(page.id, group, i, pages.len())
+        let package_name = if page.package_info is .Some(info) { info.name.clone() } else { "" }
+        let point = positions.get(i) ?? PackagePoint { x: 0.5, y: 0.5 }
         nodes.push(Graph.Node {
             id: page.id.clone(), label: page.title.clone(), group,
+            package_name, package_x: point.x, package_y: point.y,
             tags: page.tags.lines(), aliases: page.aliases.lines(), markdown: page.body.clone(),
             pagerank: ranks[i], x, y, z
         })

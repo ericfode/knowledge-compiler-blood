@@ -3,7 +3,7 @@ namespace reader
 fn reading(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
     let page = s.pages[s.current]
     let guide = Shelf.Guides.contains(page.id)
-    let kind = if guide { "GUIDE" } else if Shelf.History.contains(page.id) { "HISTORY" } else if Shelf.Components.contains(page.id) { "COMPONENT" } else if Shelf.Sources.contains(page.id) { "SOURCE CATALOG" } else { "REPOSITORY INDEX" }
+    let kind = if guide { "GUIDE" } else if Shelf.History.contains(page.id) { "HISTORY" } else if page.package_info.is_some() { "BLOOD PACKAGE" } else if Shelf.Components.contains(page.id) { "COMPONENT" } else if Shelf.Sources.contains(page.id) { "SOURCE CATALOG" } else { "REPOSITORY INDEX" }
     let tags = page.tags.lines()
     let title = if tags.len() >= 2 { "$kind     /     ${std.text.upper(tags[1])}" } else { kind }
     let w = std.f32.min(box.w - 76.0, 740.0)

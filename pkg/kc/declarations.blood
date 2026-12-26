@@ -1,0 +1,157 @@
+namespace kc
+
+@derive(std.Json)
+priv struct Declaration {
+    priv name: str = ""
+    priv members: Vec<str> = []
+    priv deps: Vec<str> = []
+    priv test_deps: Vec<str> = []
+    priv paths: Map<str,str> = Map.new()
+}
+
+fn Declaration.parse(path: str, text: str) -> Option<Declaration> {
+    let file = std.path.file_name(path) ?? ""
+    let workspace = file == "workspace.blood"
+    if !workspace && file != "package.blood" { return .None }
+    let input = ManifestText { text: text.clone() }
+    let result = Declaration {}
+    let names = Set.new<str>()
+    let keys = input.record(if workspace { "Workspace" } else { "Package" }, { key, mut p =>
+        if workspace && key == "members" {
+            if !p.take("[") { return .None }
+            while !p.take("]") {
+                result.members.push(p.quoted()?)
+                let _ = p.take(",")
+            }
+        } else if !workspace && key == "name" {
+            result.name = p.package_name()?
+        } else if !workspace && (key == "deps" || key == "test_deps") {
+            let deps = p.dependencies(mut names, mut result.paths)?
+            if key == "deps" { result.deps = move deps } else { result.test_deps = move deps }
+        } else {
+            p.skip(0)?
+        }
+        .Some(())
+    })?
+    input.space()
+    if input.at != text.len() || !keys.contains(if workspace { "members" } else { "name" }) { return .None }
+    .Some(move result)
+}
+
+priv struct ManifestText {
+    priv text: str
+    priv at: u64 = 0
+}
+
+priv fn ManifestText.dependencies(mut input: ManifestText, mut names: Set<str>, mut paths: Map<str,str>) -> Option<Vec<str>> {
+    if !input.take("[") { return .None }
+    let deps = Vec.new<str>()
+    while !input.take("]") {
+        let name = ""
+        let local = true
+        let path: Option<str> = .None
+        let _ = input.record("Dep", { key, mut p =>
+            if key == "name" { name = p.package_name()? }
+            else if key == "source" {
+                let source = p.word()?
+                match source {
+                    ".Workspace" | "DepSource.Workspace" => ()
+                    ".Blood" | "DepSource.Blood" => local = false
+                    ".Git" | "DepSource.Git" => { local = false; p.skip_record(0)? }
+                    ".Path" | "DepSource.Path" => {
+                        let _ = p.record("", { field, mut value =>
+                            if field != "path" { return .None }
+                            let s = value.quoted()?
+                            if s.is_empty() { return .None }
+                            path = .Some(move s)
+                            .Some(())
+                        })?
+                        if path.is_none() { return .None }
+                    }
+                    _ => return .None
+                }
+            } else if key == "caps" || key == "allow_ffi" || key == "allow_callbacks" {
+                p.skip(0)?
+            } else { return .None }
+            .Some(())
+        })?
+        if name.is_empty() || !names.insert(name.clone()) { return .None }
+        if move path is .Some(s) { paths.insert(name.clone(), move s) }
+        if local { deps.push(move name) }
+        let _ = input.take(",")
+    }
+    .Some(move deps)
+}
+
+priv fn ManifestText.record(mut input: ManifestText, tag: str, read_field: (str, mut ManifestText) -> Option<()>) -> Option<Set<str>> {
+    if !tag.is_empty() && input.word()? != tag { return .None }
+    if !input.take("{") { return .None }
+    let keys = Set.new<str>()
+    while !input.take("}") {
+        let key = input.word()?
+        if !keys.insert(key.clone()) || !input.take(":") { return .None }
+        read_field(key, mut input)?
+        let _ = input.take(",")
+    }
+    .Some(move keys)
+}
+
+priv fn ManifestText.skip_record(mut input: ManifestText, depth: u64) -> Option<()> {
+    let _ = input.record("", { _, mut p => p.skip(depth + 1) })?
+    .Some(())
+}
+
+priv fn ManifestText.skip(mut input: ManifestText, depth: u64) -> Option<()> {
+    if depth > 16 { return .None }
+    if input.take("[") {
+        while !input.take("]") {
+            input.skip(depth + 1)?
+            let _ = input.take(",")
+        }
+    } else if input.text.matches_at(input.at, "\"") {
+        let _ = input.quoted()?
+    } else {
+        let _ = input.word()?
+        input.space()
+        if input.text.matches_at(input.at, "{") { input.skip_record(depth)? }
+    }
+    .Some(())
+}
+
+priv fn ManifestText.package_name(mut input: ManifestText) -> Option<str> {
+    let name = input.quoted()?
+    if name.is_empty() || name.skip_bytes(0, { c => is_name_byte(c) || c == '.' || c == '-' }) != name.len() { return .None }
+    .Some(move name)
+}
+
+priv fn ManifestText.quoted(mut input: ManifestText) -> Option<str> {
+    input.space()
+    let start = input.at
+    if !input.text.matches_at(start, "\"") { return .None }
+    let value = literal_view(input.text, start)?
+    input.at += value.len() + 2
+    (try std.json.decode<str>(input.text[start..input.at])).ok()
+}
+
+priv fn ManifestText.word(mut input: ManifestText) -> Option<str> {
+    input.space()
+    let start = input.at
+    input.at = input.text.skip_bytes(start) { c => is_name_byte(c) || c == '.' }
+    if input.at == start { return .None }
+    .Some(input.text[start..input.at].clone())
+}
+
+priv fn ManifestText.take(mut input: ManifestText, token: str) -> bool {
+    input.space()
+    if !input.text.matches_at(input.at, token) { return false }
+    input.at += token.len()
+    true
+}
+
+priv fn ManifestText.space(mut input: ManifestText) {
+    loop {
+        input.at = input.text.skip_bytes(input.at) { c => std.text.is_ascii_space(c) }
+        if !input.text.matches_at(input.at, "//") { return }
+        input.at = input.text.skip_bytes(input.at) { c => c != '\n' }
+    }
+}
