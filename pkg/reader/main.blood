@@ -1,0 +1,127 @@
+namespace reader
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let args = std.os.args()
+        let .Some(folder) = args.get_cloned(0) else {
+            std.sys.Stdio.eprintln("usage: reader VAULT [--query TEXT] [--page ID] [--ask] [--graph | --linked] [--3d] [--diagram] [--step NUMBER] [--picture FILE] [--frame-ms NUMBER]")
+            return 2
+        }
+        let .Some(s) = load(folder) else {
+            std.sys.Stdio.eprintln("Cannot load pages.json and report.json from $folder")
+            return 1
+        }
+        let picture: Option<str> = .None
+        let i: u64 = 1
+        let diagram = false
+        let frame: Option<u64> = .None
+        let step: u64 = 1
+        while i < args.len() {
+            if args[i] == "--graph" || args[i] == "--linked" || args[i] == "--3d" {
+                if !s.map.visible { s.update(.Graph(.Toggle)) }
+                if args[i] == "--linked" { s.update(.Graph(.Scope(true))) }
+                if args[i] == "--3d" { s.update(.Graph(.Depth)) }
+                i += 1
+                continue
+            }
+            if args[i] == "--ask" { s.update(.Ask(.Toggle)); i += 1; continue }
+            if args[i] == "--diagram" { diagram = true; i += 1; continue }
+            if i + 1 >= args.len() { return 2 }
+            match args[i] {
+                "--frame-ms" => {
+                    let ms = std.num.parse_u64(args[i + 1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return 2 } }
+                    frame = .Some(ms)
+                    diagram = true
+                }
+                "--step" => { step = std.num.parse_u64(args[i + 1]) ?? 0; diagram = true }
+                "--query" => s.update(.Input(args[i + 1].clone()))
+                "--page" => {
+                    let .Some(at) = s.positions.lookup(args[i + 1]) else { return 2 }
+                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources] {
+                        if shelf.contains(args[i + 1]) { s.update(.Browse(shelf)); break }
+                    }
+                    s.update(.Pick(at))
+                }
+                "--picture" => picture = .Some(args[i + 1].clone())
+                _ => { return 2 }
+            }
+            i += 2
+        }
+        if diagram {
+            s.update(.Playback(.Diagram))
+            if step == 0 || step > s.player.steps.len() { return 2 }
+            s.control(.Seek(step - 1))
+        }
+        if frame is .Some(ms) {
+            if picture.is_none() { return 2 }
+            s.control(.Play)
+            s.player.elapsed = std.num.min(s.player.duration() - 1, ms)
+        }
+        show(mut s, picture, AskContext { folder, helper: std.sys.Env.var("KC_ASK_HELPER") ?? "" })
+    }
+}
+
+priv fn load(folder: str) -> Option<Library> needs { std.sys.Fs } {
+    let pages = std.json.decode<Vec<kc.Page>>(std.sys.Fs.read_text("$folder/pages.json") ?? "") ?? []
+    if pages.is_empty() { return .None }
+    let report = std.sys.Fs.read("$folder/report.json") ?? []
+    let info = std.json.Cursor.new(report)
+    let revision = try { info.field("revision")?.as_str()? } catch { std.json.Bad { .. } => { return .None } }
+    let web = try { info.field("web")?.as_str()? } catch { std.json.Bad { .. } => { return .None } }
+    let entries = try { info.field("entries")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
+    let withheld = try { info.field("withheld")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
+    if !kc.valid_web(web) || !kc.valid_hash(revision) { return .None }
+    let s = Library.new(move pages, web, revision, entries, withheld)
+    s.diagrams = std.json.decode<Map<str, kc.Diagram>>(std.sys.Fs.read_text("$folder/diagrams.json") ?? "{}") ?? Map.new()
+    .Some(move s)
+}
+
+priv fn show(mut s: Library, picture: Option<str>, ctx: AskContext) -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Stdio, std.sys.Process } {
+    let r = if picture.is_some() { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
+    defer r.close()
+    if picture.is_some() { r.set_idle_wait_ms(1) }
+    let frames: u64 = 0
+    loop (speech: Option<std.sys.IoChild> = .None, request: Option<std.sys.IoChild> = .None) {
+        if !r.next(mut s, { _, mut sh => declare(mut sh) }, { _, st, mut v => draw(st, mut v) }, handle) {
+            stop_voice(move speech)
+            stop_ask(move request)
+            break
+        }
+        if std.mem.take(mut s.source) is .Some(url) {
+            ui.desktop.open_url(url) catch {
+                ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => std.sys.Stdio.eprintln("Cannot open $url")
+            }
+        }
+        if picture is .Some(path) {
+            frames += 1
+            if frames >= 4 {
+                let saved = false
+                let _ = r.with_window(ui.app.MAIN) { mut w => saved = w.screenshot(path) }
+                stop_voice(move speech)
+                stop_ask(move request)
+                return if saved { 0 } else { 1 }
+            }
+            continue(move speech, move request)
+        }
+        let waiting = s.ask.pending()
+        let next_request = tick_ask(mut s.ask, move request, ctx, s.pages[s.current].id, s.revision)
+        if waiting && !s.ask.pending() { r.invalidate_all() }
+        let was_playing = s.player.playing
+        let next = tick_voice(mut s.player, move speech, r.now_ns() / 1_000_000)
+        if was_playing { r.invalidate_all() }
+        r.set_idle_wait_ms(if picture.is_some() { 1 } else if s.player.playing { 25 } else if s.ask.pending() { 75 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
+        continue(move next, move next_request)
+    }
+    0
+}
+
+priv fn declare(mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "Blood Library", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1240.0, h: 836.0 }, min: .Some(ui.app.Size { w: 860.0, h: 560.0 }), toolbar: .Unified { sidebar_w: 0.0 } }
+    })
+}
+
+priv fn handle(mut s: Library, move msg: Msg, mut commands: ui.Cmds<Msg>) {
+    if msg is .Focus { commands.focus(ui.key("root").child("body").child("sidebar").child("tools").child("search")) }
+    s.update(move msg)
+}

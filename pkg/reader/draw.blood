@@ -1,0 +1,107 @@
+namespace reader
+
+@derive(Copy)
+struct Layout {
+    bar: bm_layout.Rect
+    rail: bm_layout.Rect
+    page: bm_layout.Rect
+}
+
+fn Layout.solve(w: f32, h: f32) -> Layout {
+    let tree = bm_layout.LayoutTree.new(5)
+    let root = tree.add_node(bm_layout.NO_NODE, bm_layout.NodeStyle.col(1.0, bm_layout.Insets.zero()))
+    let bar = tree.add_node(root, bm_layout.NodeStyle.fixed(w, 50.0, 0))
+    let row = bm_layout.NodeStyle.row(1.0, bm_layout.Insets.zero())
+    row.flex_grow = 1.0
+    let body = tree.add_node(root, row)
+    let side = bm_layout.NodeStyle.defaults()
+    side.w = .Fixed(std.f32.clamp(w * 0.29, 302.0, 390.0))
+    let rail = tree.add_node(body, side)
+    let main = bm_layout.NodeStyle.defaults()
+    main.flex_grow = 1.0
+    let page = tree.add_node(body, main)
+    tree.solve(w, h)
+    Layout { bar: tree.rect(bar), rail: tree.rect(rail), page: tree.rect(page) }
+}
+
+fn draw(s: Library, mut v: ui.View<Msg>) {
+    let box = Layout.solve(v.width(), v.height())
+    let palette = bm_theme.theme_post_industrial()
+    let bg = v.style(ui.Style { bg: .Some(ink(palette.border_subtle)) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: bg }) { mut v =>
+        panels(mut v, box, palette)
+        toolbar(s, mut v, box.bar, palette)
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+            sidebar(s, mut v, box.rail, palette)
+            if s.map.visible { atlas(s, mut v, box.page, palette) }
+            else if s.ask.visible { ask_panel(s, mut v, box.page, palette) }
+            else if s.player.steps.is_empty() { reading(s, mut v, box.page, palette) }
+            else { flow(s, mut v, box.page, palette) }
+        }
+    }
+    v.key(ui.KeyIn.Char('k'), ui.Mods { cmd: true }, Msg.Focus)
+    v.key(ui.KeyIn.Char('f'), ui.Mods { cmd: true }, Msg.Focus)
+    v.key(ui.KeyIn.Char('['), ui.Mods { cmd: true }, Msg.Back)
+    v.key(ui.KeyIn.Char('g'), ui.Mods { cmd: true }, Msg.Graph(.Toggle))
+    v.key(.Escape, ui.Mods {}, if s.map.visible { Msg.Graph(.Toggle) } else if s.ask.visible { Msg.Ask(.Toggle) } else if !s.player.steps.is_empty() { Msg.Playback(.Diagram) } else { Msg.Clear })
+    v.key(.Up, ui.Mods {}, Msg.Step(-1))
+    v.key(.Down, ui.Mods {}, Msg.Step(1))
+}
+
+fn ink(tint: bm_theme.Rgba) -> ui.Color { color(tint.packed_rgba()) }
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, pt: f32, face: u8, tint: bm_theme.Rgba) {
+    let st = v.style(ui.Style { color: .Some(ink(tint)), font: ui.Font.sized(pt, face) })
+    v.text(key, text, st)
+}
+
+fn button(mut v: ui.View<Msg>, key: str, text: str, width: ui.Sizing, on: bool, theme: bm_theme.ThemeTokens, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+        bg: .Some(if on { ink(theme.bg_elevated.lerp(theme.accent, 0.10)) } else { ui.Color.clear() })
+        color: .Some(ink(if on { theme.accent_hover } else { theme.text_secondary }))
+        hover_bg: .Some(ink(theme.bg_elevated))
+        pressed_bg: .Some(ink(theme.border_subtle))
+    })
+    v.button_box(key, text, width, .Fixed(30.0), st, move msg)
+}
+
+priv fn color(word: u32) -> ui.Color {
+    ui.Color.srgb(bm_ui_draw.unpack_r8(word).to_u8(), bm_ui_draw.unpack_g8(word).to_u8(), bm_ui_draw.unpack_b8(word).to_u8(), 1.0)
+}
+
+priv fn panels(mut v: ui.View<Msg>, box: Layout, palette: bm_theme.ThemeTokens) {
+    let list = bm_ui_draw.DrawList.new(box.bar.w, box.page.bottom(), 1.0, 0.0)
+    for r in [box.bar, box.rail, box.page] {
+        list.push_panel(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, palette, if r.x > 0.0 { .Inset } else { .Surface })
+    }
+    for i in 0..3 {
+        list.push_rounded_rect(85.0, 16.0 + 7.0 * i.to_f32(), if i == 1 { 12.0 } else { 19.0 }, 4.0, 0.0, 0.0, 0.0, 0.0, palette.accent.packed_rgba(), 0.0, 0)
+    }
+    for q in list.quads {
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(q.rect_x, q.rect_y, q.rect_w, q.rect_h)
+            fill: color(q.fill_rgba), radius: q.r_tl, border_w: q.border_width, border_color: color(q.border_rgba)
+        })
+    }
+}
+
+priv fn toolbar(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed(box.h), align: .Center, gap: if box.w < 970.0 { 6.0 } else { 12.0 }, pad: ui.Insets { left: 116.0, right: 18.0 } }) { mut v =>
+        label(mut v, "brand", "BLOOD", 14.0, ui.FACE_SEMIBOLD, theme.text_primary)
+        label(mut v, "library", "Library", 14.0, ui.FACE_REGULAR, theme.text_muted)
+        v.space()
+        if s.withheld > 0 && box.w > 1050.0 { label(mut v, "review", "${s.withheld} guides pending review", 12.0, ui.FACE_MEDIUM, theme.warning) }
+        if box.w > 1190.0 && s.withheld == 0 { label(mut v, "counts", "${s.entries} entries    /    ${s.pages.len()} pages", 12.5, ui.FACE_REGULAR, theme.text_muted) }
+        let rev = s.revision[0..s.revision.floor_char_boundary(std.num.min(10, s.revision.len()))]
+        label(mut v, "revision", if box.w > 970.0 { "Snapshot  ·  $rev" } else { rev.clone() }, 12.5, ui.FACE_MEDIUM, theme.success)
+        button(mut v, "graph", "Graph", .Fixed(66.0), s.map.visible, theme, .Graph(.Toggle))
+        if s.diagrams.contains(s.pages[s.current].id) {
+            let showing = !s.player.steps.is_empty()
+            button(mut v, "diagram", if showing { "Read" } else { "Diagram" }, .Fixed(86.0), showing, theme, .Playback(.Diagram))
+        }
+        button(mut v, "ask", if s.ask.visible { "Close" } else { "Ask Codex" }, .Fixed(101.0), s.ask.visible, theme, .Ask(.Toggle))
+        button(mut v, "index", "Index", .Fixed(58.0), s.pages[s.current].id == "index.md", theme, .Follow("index.md"))
+        if !s.history.is_empty() { button(mut v, "back", "←  Back", .Fixed(72.0), false, theme, .Back) }
+    }
+}

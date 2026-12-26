@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+export PATH="$HOME/.blood/bin:$PATH"
+mkdir -p bin
+blood check pkg/compiler pkg/kc pkg/reader
+blood lint pkg/compiler pkg/kc pkg/reader
+blood test pkg/compiler pkg/kc pkg/reader
+blood build --release compiler.main -o bin/kc
+blood build --release reader.main -o bin/reader
+bash test/refresh.sh
+bash test/library.sh
+python3 test/ask.py

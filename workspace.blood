@@ -1,0 +1,1 @@
+Workspace { members: ["pkg/kc", "pkg/compiler", "pkg/reader"] }

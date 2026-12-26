@@ -1,0 +1,217 @@
+namespace kc
+
+@derive(std.Json)
+pub struct Facts {
+    pub symbols: Vec<str>
+    pub tests: Vec<str>
+    pub imports: Vec<str>
+    pub calls: Vec<Call> = []
+}
+
+pub fn extract(path: str, text: str) -> Facts {
+    let found = Facts { symbols: [], tests: [], imports: [] }
+    let .Some(kind) = language(path) else { return found }
+    let scan = Signals {}
+    let row: u64 = 0
+    let fenced = false
+    let pending = TestCall.None
+    for raw in text.lines_views() {
+        row += 1
+        let line = raw.trim()
+        if line.is_empty() || line.len() > 32_768 { continue }
+        match kind {
+            .Blood | .Script => {
+                let code = mask_code(mut scan, line, kind is .Script)
+                if code.is_empty() && pending is .None { continue }
+                let n = found.tests.len()
+                if kind is .Blood { found.blood_line(line, row) }
+                else { found.script_line(line, row, mut pending) }
+                let title = if found.tests.len() > n { found.tests[n].split(":L")[0].clone() } else { "" }
+                collect_calls(mut scan, code, row, kind is .Script, title, mut found.calls)
+            },
+            .Markdown => {
+                if line.starts_with("```") || line.starts_with("~~~") { fenced = !fenced; continue }
+                if !fenced && line.starts_with("#") {
+                    let at = line.skip_bytes(0) { c => c == '#' }
+                    if at <= 6 && line.matches_at(at, " ") {
+                        push_label(mut found.symbols, line[at + 1..line.len()], row)
+                    }
+                }
+            },
+            .Python => {
+                for head in ["def ", "async def ", "class "] {
+                    if line.starts_with(head) { found.declare(line, head.len(), row) }
+                }
+            },
+            .Shell => {
+                let end = line.skip_bytes(0) { c => is_name_byte(c) || c == '-' }
+                if end > 0 && line.matches_at(end, "()") { push_label(mut found.symbols, line[0..end], row) }
+                if line.starts_with("function ") { found.declare(line, 9, row) }
+            },
+            .Sql => {
+                let upper = line.ascii_upper_str()
+                for head in ["CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE VIEW ", "CREATE FUNCTION ", "CREATE TYPE "] {
+                    if upper.starts_with(head) {
+                        let at = head.len()
+                        found.declare(line, if upper.matches_at(at, "IF NOT EXISTS ") { at + 14 } else { at }, row)
+                    }
+                }
+            },
+        }
+    }
+    found
+}
+
+@derive(Copy)
+priv enum Language { Blood, Script, Markdown, Python, Shell, Sql }
+
+priv fn language(path: str) -> Option<Language> {
+    if path.ends_with(".blood") { return .Some(.Blood) }
+    if path.ends_with(".ts") || path.ends_with(".tsx") || path.ends_with(".js") || path.ends_with(".mjs") || path.ends_with(".cjs") { return .Some(.Script) }
+    if path.ends_with(".md") { return .Some(.Markdown) }
+    if path.ends_with(".py") { return .Some(.Python) }
+    if path.ends_with(".sh") || path.ends_with("/.agents/setup") || path == ".agents/setup" { return .Some(.Shell) }
+    if path.ends_with(".sql") { return .Some(.Sql) }
+    .None
+}
+
+priv fn is_name_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+priv fn Facts.declare(mut facts: Facts, line: str, start: u64, row: u64) {
+    let at = line.skip_bytes(start) { c => std.text.is_ascii_space(c) }
+    let end = line.skip_bytes(at) { c => is_name_byte(c) || c == '.' }
+    if end > at { push_label(mut facts.symbols, line[at..end], row) }
+}
+
+priv fn push_label(mut out: Vec<str>, text: str, row: u64) {
+    if text.is_empty() || text.len() > 300 { return }
+    let lower = text.ascii_lower_str()
+    for danger in ["bearer ", "ghp_", "github_pat_", " sk-", "akia", "private key", "://", "password=", "secret=", "token=", "api_key="] {
+        if lower.contains(danger) { return }
+    }
+    if lower.starts_with("sk-") { return }
+    let cleaned = ""
+    for c in text.chars() {
+        if c < 32 || c == 127 || c == '<' || c == '>' || c == '[' || c == ']' || c == '`' || c == '|' || c == '\\' {
+            cleaned.push(" ")
+        } else {
+            cleaned.push_scalar(c)
+        }
+    }
+    let label = cleaned.trim_view()
+    if !label.is_empty() { out.push("${label}:L$row") }
+}
+
+priv fn literal_view(line: str, start: u64) -> Option<view str> {
+    let at = line.skip_bytes(start) { c => std.text.is_ascii_space(c) }
+    if at >= line.len() { return .None }
+    let quote = line.byte(at)
+    if quote != '"' && quote != '\'' && quote != '`' { return .None }
+    let end = at + 1
+    while end < line.len() {
+        if line.byte(end) == quote { return .Some(line[at + 1..end]) }
+        if line.byte(end) == '\\' { end += 1 }
+        end += 1
+    }
+    .None
+}
+
+priv fn Facts.blood_line(mut facts: Facts, line: str, row: u64) {
+    if line.starts_with("//") { return }
+    if line.starts_with("namespace ") {
+        let end = line.skip_bytes(10) { c => is_name_byte(c) || c == '.' }
+        if end > 10 { push_label(mut facts.symbols, line[0..end], row) }
+        return
+    }
+    if line.starts_with("test ") {
+        if literal_view(line, 5) is .Some(name) { push_label(mut facts.tests, name, row) }
+        return
+    }
+    if line.starts_with("pub ") {
+        let at = advance_words(line, 4, ["shareable ", "linear "])
+        let end = advance_words(line, at, ["fn ", "struct ", "enum ", "const ", "layer ", "service ", "trait ", "bundle ", "type "])
+        if end != at { facts.declare(line, end, row) }
+    }
+    let at: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '"' || c == '\'' {
+            let .Some(content) = literal_view(line, at) else { break }
+            at += content.len() + 2
+            continue
+        }
+        if line.matches_at(at, "//") { break }
+        if !is_name_byte(c) { at += 1; continue }
+        let end = line.skip_bytes(at) { b => is_name_byte(b) }
+        if std.text.is_ascii_lower(c) && (at == 0 || line.byte(at - 1) != '.') && end + 1 < line.len() && line.byte(end) == '.' && std.text.is_ascii_upper(line.byte(end + 1)) {
+            let name = line[at..end]
+            if name != "std" && !facts.imports.contains(name) { facts.imports.push(name.clone()) }
+        }
+        at = end
+    }
+}
+
+priv fn advance_words(line: str, at: u64, words: Vec<str>) -> u64 {
+    for word in words {
+        if line.matches_at(at, word) { return at + word.len() }
+    }
+    at
+}
+
+@derive(Copy)
+priv enum TestCall { None, Cases(u64), Title(u64) }
+
+priv fn Facts.script_line(mut facts: Facts, line: str, row: u64, mut pending: TestCall) {
+    let starts = line.starts_with("test(") || line.starts_with("it(") || line.starts_with("test.") || line.starts_with("it.")
+    let parameterized = line.starts_with("test.each") || line.starts_with("test.skipIf(") || line.starts_with("test.if(") || line.starts_with("it.each")
+    if starts {
+        pending = if parameterized { .Cases(row) } else { .Title(row) }
+    } else if line.starts_with("import ") || line.starts_with("export ") {
+        pending = .None
+    }
+    if !(pending is .None) {
+        let start = match pending {
+            .Cases(first) => {
+                let pivot = line.find(")(") ?? line.len()
+                if pivot == line.len() { return }
+                pending = .Title(first)
+                pivot + 2
+            },
+            .Title(_) => {
+                if starts {
+                    let open = line.find("(") ?? line.len()
+                    if open == line.len() { pending = .None; return }
+                    open + 1
+                } else { 0 }
+            },
+            .None => return,
+        }
+        if start == line.len() { return }
+        if pending is .Title(first) {
+            if literal_view(line, start) is .Some(name) { push_label(mut facts.tests, name, first) }
+        }
+        pending = .None
+        return
+    }
+    let exported = line.starts_with("export ")
+    if !exported && !line.starts_with("import ") && !line.starts_with("} from ") { return }
+    if exported {
+        let a = advance_words(line, 7, ["default ", "declare "])
+        let b = advance_words(line, a, ["async ", "abstract "])
+        let end = advance_words(line, b, ["const ", "function ", "function* ", "let ", "var ", "type ", "class ", "interface ", "enum "])
+        if end != b { facts.declare(line, end, row); return }
+    }
+    let source = line.find(" from ") ?? line.len()
+    let at = if source < line.len() { source + 6 } else { 7 }
+    if literal_view(line, at) is .Some(name) {
+        if valid_module(name) && !facts.imports.contains(name) {
+            facts.imports.push(name.to_owned())
+        }
+    }
+}
+
+priv fn valid_module(name: str) -> bool {
+    if name.is_empty() || name.len() > 240 || name.contains("://") { return false }
+    let end = name.skip_bytes(0) { c => is_name_byte(c) || c == '/' || c == '@' || c == '.' || c == ':' || c == '-' }
+    end == name.len()
+}

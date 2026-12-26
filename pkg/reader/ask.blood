@@ -1,0 +1,168 @@
+namespace reader
+
+struct AskContext {
+    helper: str
+    folder: str
+}
+
+enum Ask {
+    Toggle
+    Draft { text: str }
+    Send
+    Cancel
+}
+
+@derive(Copy, Eq)
+enum Phase { Editing, Queued, Waiting, Answer, Error }
+
+struct Question {
+    visible: bool = false
+    prompt: str = ""
+    phase: Phase = .Editing
+    response: str = ""
+}
+
+fn Question.update(mut q: Question, move action: Ask) {
+    match move action {
+        .Toggle => {
+            q.visible = !q.visible
+            if q.pending() { q.phase = .Editing }
+        }
+        .Cancel => q.phase = .Editing
+        .Draft { text } => {
+            if q.pending() { return }
+            q.prompt = move text
+            q.response = ""
+            q.phase = .Editing
+        }
+        .Send => {
+            if !q.visible || q.pending() { return }
+            q.prompt = q.prompt.trim()
+            q.response = ""
+            if q.prompt.is_empty() { q.reject("Choose a preset or enter a question."); return }
+            if q.prompt.len() > 2048 { q.reject("Shorten your question to 2048 bytes or less."); return }
+            q.phase = .Queued
+        }
+    }
+}
+
+fn Question.pending(q: Question) -> bool { q.phase is .Queued | .Waiting }
+
+fn stop_ask(move job: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let .Some(child) = move job else { return }
+    let pid = child.pid()
+    if pid > 0 {
+        std.sys.Process.kill(pid.to_u64(), 15) ?? ()
+        let _ = child.wait_within(100_000_000) ?? .None
+    }
+    child.abort()
+}
+
+fn tick_ask(mut q: Question, move job: Option<std.sys.IoChild>, ctx: AskContext, id: str, revision: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    if !(q.phase is .Waiting) {
+        stop_ask(move job)
+        if !q.visible || !(q.phase is .Queued) { return .None }
+        if !ctx.helper.starts_with("/") {
+            q.reject("Open Blood Library through the app or launcher to enable Codex.")
+            return .None
+        }
+        let cmd = std.sys.argv_command([ctx.helper.clone(), ctx.folder.clone(), id.clone(), "-", revision.clone()])
+        std.sys.timeout(mut cmd, 120_000_000_000)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+            std.sys.IoError { .. } => { q.reject("Could not start the Codex helper."); return .None }
+        }
+        child.write_all(std.bytes.of_str(q.prompt)) catch {
+            std.sys.IoError { .. } => {
+                child.abort()
+                q.reject("The Codex helper closed before receiving the question.")
+                return .None
+            }
+        }
+        child.close_stdin()
+        q.phase = .Waiting
+        return .Some(move child)
+    }
+    let .Some(child) = move job else { q.reject("The request was interrupted."); return .None }
+    let status = child.wait_within(100_000) catch {
+        std.sys.IoError { .. } => {
+            child.abort()
+            q.reject("The Codex request timed out or closed unexpectedly.")
+            return .None
+        }
+    }
+    if status.is_none() { return .Some(move child) }
+    let out = child.close() catch {
+        std.sys.IoError { .. } => { q.reject("Could not read the reply from Codex."); return .None }
+    }
+    q.finish(out)
+    .None
+}
+
+fn ask_panel(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
+    let q = s.ask
+    let w = std.f32.min(box.w - 76.0, 740.0)
+    v.scroll("ask-${s.current}", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), pad: ui.Insets.xy((box.w - w) / 2.0, 36.0) }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(w), h: .Hug, gap: 15.0 }) { mut v =>
+            v.row("heading", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center }) { mut v =>
+                label(mut v, "kind", "ASK CODEX", 11.5, ui.FACE_SEMIBOLD, theme.accent_hover)
+                v.space()
+                button(mut v, "close", "←  Read page", .Fixed(118.0), false, theme, .Ask(.Toggle))
+            }
+            paragraph(mut v, "title", s.pages[s.current].title, w, 27.0, ui.FACE_SEMIBOLD, theme.text_primary)
+            paragraph(mut v, "context", "Send shares your question, this page and available cited code with Codex. Presets only fill in the question.", w, 14.5, ui.FACE_REGULAR, theme.text_muted)
+            if !q.pending() {
+                v.row("presets", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 6.0 }) { mut v =>
+                    preset(mut v, q, "Summarize", "Summarize this page and cite the key evidence.", theme)
+                    preset(mut v, q, "Explain decisions", "Explain each decision, its inputs and failure paths.", theme)
+                    preset(mut v, q, "Tests", "Which tests cover this behavior? What is still uncertain?", theme)
+                }
+            }
+            v.row("question", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 10.0, align: .Center }) { mut v =>
+                if q.pending() {
+                    label(mut v, "waiting", "Waiting for Codex…", 15.0, ui.FACE_MEDIUM, theme.info)
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Fixed(88.0), true, theme, .Ask(.Cancel))
+                } else {
+                    let field = v.style(ui.Style {
+                        bg: .Some(ink(theme.bg_surface)), color: .Some(ink(theme.text_primary)),
+                        caret_ink: .Some(ink(theme.accent)), border: .Some(ink(theme.border_strong)), border_w: 1.0,
+                        font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 10.0)
+                    })
+                    v.field("prompt", "Ask about this page", q.prompt, ui.FieldSpec { h: .Fixed(42.0), style: field }) { move text => Msg.Ask(.Draft(move text)) }
+                    v.on_key(.Enter, ui.Mods {}, Msg.Ask(.Send))
+                    button(mut v, "send", "Send", .Fixed(78.0), true, theme, .Ask(.Send))
+                }
+            }
+            if q.pending() { paragraph(mut v, "request", q.prompt, w, 15.0, ui.FACE_REGULAR, theme.text_secondary) }
+            if q.phase is .Answer | .Error {
+                let bad = q.phase is .Error
+                label(mut v, "result", if bad { "REQUEST FAILED" } else { "CODEX RESPONSE" }, 11.5, ui.FACE_SEMIBOLD, if bad { theme.warning } else { theme.success })
+                let lines = q.response.lines()
+                for i in 0..lines.len() {
+                    if !lines[i].trim().is_empty() { paragraph(mut v, "line$i", lines[i], w, 16.0, ui.FACE_REGULAR, theme.text_secondary) }
+                }
+            }
+        }
+    }
+}
+
+priv fn Question.reject(mut q: Question, reason: str) {
+    q.phase = .Error
+    q.response = reason.clone()
+}
+
+fn Question.finish(mut q: Question, out: std.sys.Output) {
+    if out.status != .Code(0) || out.timed_out {
+        let detail = out.stderr.trim()
+        q.reject(if detail.is_empty() { "Codex failed to answer." } else { detail })
+    } else if out.stdout.trim().is_empty() {
+        q.reject("Codex returned an empty answer.")
+    } else {
+        q.response = out.stdout.trim()
+        q.phase = .Answer
+    }
+}
+
+priv fn preset(mut v: ui.View<Msg>, q: Question, name: str, text: str, theme: bm_theme.ThemeTokens) {
+    button(mut v, name, name, .Fill, q.prompt == text, theme, .Ask(.Draft(text.clone())))
+}

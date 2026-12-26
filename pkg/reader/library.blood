@@ -1,0 +1,178 @@
+namespace reader
+
+@derive(Copy, Eq)
+enum Shelf { Guides, Components, Sources }
+
+enum Msg {
+    Graph { action: Survey }
+    Ask { action: Ask }
+    Playback { action: Control }
+    Focus
+    Input { text: str }
+    Browse { shelf: Shelf }
+    Step { by: i64 }
+    Pick { at: u64 }
+    Follow { target: str }
+    Back
+    Clear
+}
+
+struct Library {
+    network: Network
+    map: Camera = Camera {}
+    ask: Question = Question {}
+    diagrams: Map<str, kc.Diagram> = Map.new()
+    player: Player = Player {}
+    pages: Vec<kc.Page>
+    docs: Vec<kc.Page>
+    positions: Map<str, u64>
+    titles: bm_command_palette.CommandPalette
+    web: str
+    revision: str
+    entries: u64
+    withheld: u64
+    shelf: Shelf = .Guides
+    query: str = ""
+    fuzzy: bool = false
+    hits: Vec<u64> = []
+    cursor: u64 = 0
+    current: u64 = 0
+    blocks: Vec<Block> = []
+    history: Vec<u64> = []
+    source: Option<str> = .None
+}
+
+fn Library.new(move pages: Vec<kc.Page>, web: str, revision: str, entries: u64, withheld: u64) -> Library {
+    let positions = Map.new<str, u64>()
+    let titles = bm_command_palette.CommandPalette.new()
+    for i in 0..pages.len() {
+        let page = pages[i]
+        positions.insert(page.id.clone(), i)
+        if page.id != "index.md" {
+            let _ = titles.register(bm_command_palette.CommandEntry.new("$i", page.title))
+        }
+    }
+    let docs = kc.documents(pages.clone())
+    let network = Network.new(pages, positions)
+    let s = Library { network, pages: move pages, docs, positions, titles, web: web.clone(), revision: revision.clone(), entries, withheld }
+    s.browse(.Guides)
+    if s.hits.is_empty() { s.browse(.Components) }
+    if s.hits.is_empty() { s.browse(.Sources) }
+    let first = s.hits.get_cloned(0) ?? 0
+    s.display(first)
+    s
+}
+
+fn Library.update(mut s: Library, move msg: Msg) {
+    let previous = s.current
+    let graph = msg is .Graph
+    match move msg {
+        .Graph { action } => {
+            if action is .Toggle {
+                s.player.close()
+                if s.ask.visible { s.ask.update(.Toggle) }
+            }
+            if s.map.handle(action) is .Some(at) {
+                s.visit(at)
+            }
+        }
+        .Ask { action } => {
+            if action is .Toggle { s.map.hide(); s.player.close() }
+            s.ask.update(move action)
+        }
+        .Playback { action } => {
+            if action is .Diagram {
+                s.map.hide()
+                if s.ask.visible { s.ask.update(.Toggle) }
+            }
+            s.control(action)
+        }
+        .Focus => ()
+        .Input { text } => s.find(move text)
+        .Browse { shelf } => {
+            s.browse(shelf)
+            if s.hits.get_cloned(0) is .Some(at) { s.visit(at) }
+        }
+        .Clear => { let shelf = s.shelf; s.browse(shelf) }
+        .Step { by } => {
+            if s.hits.is_empty() { return }
+            s.cursor = std.num.clamp(s.cursor.to_i64() + by, 0, s.hits.len().to_i64() - 1).to_u64()
+            let at = s.hits[s.cursor]
+            s.visit(at)
+        }
+        .Pick { at } => s.visit(at)
+        .Follow { target } => {
+            s.map.hide()
+            s.player.playing = false
+            s.player.last = .None
+            if source_link(s.web, s.revision, target) {
+                s.source = .Some(move target)
+            } else if s.positions.lookup(target) is .Some(at) { s.visit(at) }
+        }
+        .Back => {
+            let at = s.history.pop() catch { NotFound { .. } => { return } }
+            s.display(at)
+        }
+    }
+    if !graph { s.map.clicked = .None }
+    if s.current != previous && (!graph || s.map.linked) { s.map.fit() }
+}
+
+fn Shelf.name(s: Shelf) -> str {
+    match s { .Guides => "Guides", .Components => "Components", .Sources => "Sources" }
+}
+
+fn Shelf.contains(s: Shelf, id: str) -> bool {
+    match s {
+        .Guides => id.starts_with("wiki/concepts/")
+        .Components => id.starts_with("wiki/entities/")
+        .Sources => id.starts_with("wiki/sources/")
+    }
+}
+
+priv fn Library.find(mut s: Library, move text: str) {
+    let query = text.trim()
+    if query.is_empty() { s.update(.Clear); return }
+    s.query = move text
+    s.cursor = 0
+    s.hits.clear()
+    for hit in kc.search(s.docs, query, 0, false) {
+        if s.positions.lookup(hit.id) is .Some(at) { s.hits.push(at) }
+    }
+    s.fuzzy = s.hits.is_empty()
+    if s.fuzzy {
+        for hit in s.titles.query(query, "", s.pages.len()) {
+            let i = std.num.parse_u64(hit.id) ?? s.pages.len()
+            if i < s.pages.len() { s.hits.push(i) }
+        }
+    }
+    if s.hits.get_cloned(0) is .Some(at) { s.display(at) }
+}
+
+priv fn Library.browse(mut s: Library, shelf: Shelf) {
+    s.query = ""
+    s.fuzzy = false
+    s.shelf = shelf
+    s.cursor = 0
+    s.hits = [i for i in 0..s.pages.len() if shelf.contains(s.pages[i].id)]
+}
+
+priv fn Library.visit(mut s: Library, at: u64) {
+    if at >= s.pages.len() { return }
+    if at == s.current {
+        s.player.close()
+        if s.ask.visible { s.ask.update(.Toggle) }
+        return
+    }
+    s.history.push(s.current)
+    s.display(at)
+}
+
+priv fn Library.display(mut s: Library, at: u64) {
+    s.player.close()
+    if s.current != at { s.ask = Question {} }
+    s.current = at
+    s.cursor = s.hits.find_index({ i => i == at }) ?? 0
+    let page = s.pages[at]
+    s.blocks = article(page.id, page.body, s.web, s.revision)
+}

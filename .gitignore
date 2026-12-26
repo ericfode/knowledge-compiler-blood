@@ -1,0 +1,10 @@
+.blood/
+bin/
+.DS_Store
+__pycache__/
+.library/
+*.app/
+*.mp4
+*.zip
+.env
+.env.*

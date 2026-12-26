@@ -1,0 +1,13 @@
+Package {
+    name: "kc"
+    version: "0.1.0"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep {
+            name: "bm_theme"
+            source: .Git { url: "https://github.com/voidfab/bloodmagic.git", rev: "0e17913ac93e27e393db19bb429245ff20d116c2", path: "libs/core/bm_theme" }
+            caps: []
+        }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood, caps: [] }]
+}

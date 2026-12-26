@@ -1,0 +1,116 @@
+namespace reader
+
+fn atlas(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, t: bm_theme.ThemeTokens) {
+    let size = ui.Size { w: box.w, h: box.h - 158.0 }
+    let p = s.map.project(s.network, s.current, size)
+    let aim = s.map.hover ?? s.current
+    v.col("graph", ui.Box.fixed(box.w, box.h)) { mut v =>
+        graph_tools(s.map, p, mut v, box.w, t)
+        let captions: Vec<Caption> = []
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("plot", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+            strokes(mut v, size, p, aim, s.network.nodes[aim].kind, t)
+            v.col("overlay", ui.Box.fixed(size.w, size.h)) { mut v =>
+                draw_nodes(s, mut v, p, aim, size, t)
+                captions = titles(s, mut v, p, aim, size, t)
+            }
+        }
+        v.on_input(|move e| graph_input(move e, p, captions))
+        legend(s.map, mut v, box.w, t)
+        graph_footer(s, mut v, aim, box.w, t)
+    }
+}
+
+priv fn graph_tools(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 4.0, align: .Center }) { mut v =>
+        let pages = p.shown.len()
+        let links = p.links.len()
+        let totals = if pages == 1 { "1 page   ·   0 links" } else if links == 1 { "$pages pages   ·   1 link" } else { "$pages pages   ·   $links links" }
+        if w > 735.0 {
+            label(mut v, "name", "Page graph", 16.0, ui.FACE_SEMIBOLD, t.text_primary)
+            v.spacer("breath", .Fixed(8.0), .Fixed(1.0))
+        }
+        label(mut v, "totals", totals, 12.5, ui.FACE_MEDIUM, t.text_secondary)
+        v.space()
+        button(mut v, "all", "All pages", .Fixed(80.0), !c.linked, t, .Graph(.Scope(false)))
+        button(mut v, "linked", "Linked", .Fixed(68.0), c.linked, t, .Graph(.Scope(true)))
+        button(mut v, "depth", "3D", .Fixed(44.0), c.depth, t, .Graph(.Depth))
+        v.spacer("gap", .Fixed(7.0), .Fixed(1.0))
+        button(mut v, "out", "−", .Fixed(32.0), false, t, .Graph(.Zoom { scale: 0.8, x: 0.0, y: 0.0 }))
+        button(mut v, "fit", "Fit", .Fixed(42.0), false, t, .Graph(.Fit))
+        button(mut v, "in", "+", .Fixed(32.0), false, t, .Graph(.Zoom { scale: 1.25, x: 0.0, y: 0.0 }))
+    }
+}
+
+priv fn legend(c: Camera, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
+    v.row("legend", ui.Box { w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(20.0, 0.0), gap: 6.0, align: .Center }) { mut v =>
+        for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
+            let title = k.name()
+            let dot = v.style(ui.Style { bg: .Some(ink(k.tint(t))), radius: 4.0 })
+            v.rect("dot$title", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+            label(mut v, title, title, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+            v.spacer("after$title", .Fixed(8.0), .Fixed(1.0))
+        }
+        v.space()
+        let drag = if c.depth { "Drag to rotate" } else { "Drag to pan" }
+        label(mut v, "keys", if w > 620.0 { "$drag    /    Scroll to zoom" } else { drag }, 12.0, ui.FACE_REGULAR, t.text_muted)
+    }
+}
+
+priv fn graph_footer(s: Library, mut v: ui.View<Msg>, aim: u64, w: f32, t: bm_theme.ThemeTokens) {
+    let swatch = v.style(ui.Style { bg: .Some(ink(t.bg_surface)) })
+    v.row("selected", ui.Box { w: .Fill, h: .Fixed(68.0), pad: ui.Insets.xy(20.0, 0.0), style: swatch, align: .Center }) { mut v =>
+        let node = s.network.nodes[aim]
+        let count = node.neighbors.len()
+        let noun = if count == 1 { "link" } else { "links" }
+        let hint = if aim == s.current { "SELECTED" } else { "CLICK TO SELECT" }
+        v.col("details", ui.Box { w: .Fixed(w - 164.0), gap: 5.0 }) { mut v =>
+            label(mut v, "meta", "$hint     /     ${std.text.upper(node.kind.name())}     /     $count $noun", 11.0, ui.FACE_SEMIBOLD, node.kind.tint(t))
+            let title = wrap(mut v, s.pages[aim].title, ui.Font.sized(15.0, ui.FACE_MEDIUM), w - 180.0, 1)
+            label(mut v, "title", title, 15.0, ui.FACE_MEDIUM, t.text_primary)
+        }
+        v.space()
+        button(mut v, "read", "Read page   →", .Fixed(112.0), true, t, .Graph(.Toggle))
+    }
+}
+
+fn Category.name(k: Category) -> str {
+    match k { .Index => "Index", .Component => "Component", .Guide => "Guide", .Source => "Source" }
+}
+
+fn Category.tint(k: Category, t: bm_theme.ThemeTokens) -> bm_theme.Rgba {
+    match k { .Index => t.warning, .Component => t.info, .Guide => t.accent_hover, .Source => t.success }
+}
+
+priv fn graph_input(move e: ui.InputEvent, p: Projection, captions: Vec<Caption>) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { button: .Left, clicks } => .Send(.Graph(.Press { x: e.x, y: e.y, at: p.pick(captions, e.x, e.y), open: clicks == 2 }))
+        .Move => .Send(.Graph(.Move { x: e.x, y: e.y, at: p.pick(captions, e.x, e.y) }))
+        .Up { button: .Left } => .Send(.Graph(.Release { x: e.x, y: e.y }))
+        .Cancel | .Leave => .Send(.Graph(.Cancel))
+        .Wheel { dy, .. } => {
+            let factor = std.f32.clamp(dy * 0.005, -0.35, 0.35)
+            .Send(.Graph(.Zoom { scale: 1.0 - factor, x: e.x - e.rect.w * 0.5, y: e.y - e.rect.h * 0.5 }))
+        }
+        .Key { key: .Enter, repeat: false } => .Send(.Graph(.Toggle))
+        _ => .Pass
+    }
+}
+
+fn Projection.pick(p: Projection, captions: Vec<Caption>, x: f32, y: f32) -> Option<u64> {
+    for label in captions {
+        let r = label.box
+        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return .Some(label.at) }
+    }
+    let closest: Option<u64> = .None
+    let best: f32 = 1000000.0
+    for at in p.shown {
+        let d = p.dots[at]
+        let dx = x - d.x
+        let dy = y - d.y
+        let distance = dx * dx + dy * dy
+        let reach = (d.radius + 3.0).max(8.0)
+        if distance <= reach * reach && distance < best { best = distance; closest = .Some(at) }
+    }
+    closest
+}

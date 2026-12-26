@@ -1,0 +1,127 @@
+namespace kc
+
+priv const A: str = "1111111111111111111111111111111111111111"
+priv const B: str = "2222222222222222222222222222222222222222"
+priv const C: str = "3333333333333333333333333333333333333333"
+
+priv fn initial() -> Manifest {
+    Manifest { revision: A, files: [] }
+}
+
+priv fn fixture(path: str, hash: str) -> Entry {
+    Entry { path: path.clone(), mode: "100644", blob: hash.clone() }
+}
+
+priv fn question() -> Map<str, Guide> {
+    let questions = Map.new<str, Guide>()
+    questions.insert("record", Guide {
+        title: "Record policy", summary: "Observed policy.", body: "One input.",
+        steps: [Cue { title: "Study the input", narration: "Look at the policy.", source: 1 }],
+        sources: [Source { path: "src/a.ts", first: 1, last: 1, blob: A }]
+    })
+    questions
+}
+
+test "changed facts and renames converge on a clean rebuild and withdraw stale prose" {
+    let tree = "100644 blob $A\tsrc/a.ts\0100644 blob $B\tb.ts\0"
+    let data = "$A blob 17\nexport const a=1\n\n$B blob 17\nexport const b=2\n\n"
+    let before = collect(plan(tree, initial())?, std.bytes.of_str(data), A)?
+    let prior = compile_catalog(before, question(), "repo:")?
+    assert prior.active == 1
+    assert prior.diagrams.contains("wiki/concepts/record.md")
+    let moved = "100644 blob $C\tsrc/a.ts\0100644 blob $B\tc.ts\0"
+    let update = plan(moved, before)?
+    assert update.deleted == 1
+    assert update.wanted == [C, B]
+    let batch = data.replace(A, C).replace("a=1", "z=3")
+    let after = collect(update, std.bytes.of_str(batch), C)?
+    let full = collect(plan(moved, initial())?, std.bytes.of_str(batch), C)?
+    assert std.json.encode(after) == std.json.encode(full)
+    let revised = compile_catalog(after, question(), "repo:")?
+    assert revised.active == 0
+    assert !revised.diagrams.contains("wiki/concepts/record.md")
+    assert revised.review.len() == 1
+    assert revised.review[0].actual == C
+    assert revised.review[0].expected == A
+    assert !std.json.encode(revised.pages).contains("Observed policy")
+    assert std.json.encode(revised.pages) == std.json.encode(compile_catalog(full, question(), "repo:")?.pages)
+    let cached = plan(moved, after)?
+    assert cached.wanted.is_empty()
+    assert std.json.encode(collect(cached, std.bytes.of_str(""), C)?) == std.json.encode(full)
+}
+
+test "missing or misordered batch objects fail before publication" {
+    let refresh = plan("100644 blob $A\tsrc/a.ts\0", initial())?
+    for bad in ["", "$B blob 1\nx\n", "$A blob 8\nx\n", "$A blob 1\nx\nextra", "$A blob invalid\n"] {
+        assert (try collect(refresh, std.bytes.of_str(bad), A)).is_err()
+    }
+}
+
+test "binary files links and submodules stay in the manifest without following targets" {
+    let work = plan("100644 blob $A\tx y.png\0120000 blob $B\tlink\0160000 commit $C\tsub\0", initial())?
+    assert work.wanted == [A]
+    let manifest = collect(work, std.bytes.of_str("$A blob 3\na\0b\n"), A)?
+    assert manifest.files[0].kind == "binary"
+    assert manifest.files[1].kind == "symlink"
+    assert manifest.files[2].kind == "gitlink"
+    assert url_path("x y.png") == "x%20y.png"
+    let result = compile_catalog(manifest, question(), "repo:")?
+    assert result.review[0].actual == "missing"
+    validate(result.pages)?
+}
+
+test "duplicate names or dangling edges are not published" {
+    let root = blank("index.md", "Root", "root")
+    root.links.push("wiki/concepts/missing.md")
+    assert (try validate([root.clone()])).is_err()
+    assert (try validate([root.clone(), root.clone()])).is_err()
+}
+
+priv fn cache_trial(mut t: std.Tape, trust_path: bool) -> bool {
+    let old = fixture("sample.ts", A)
+    let files = Map.new<str, File>()
+    files.insert("sample.ts", metadata(old, "TypeScript"))
+    let same_path = t.bool()
+    let same_blob = t.bool()
+    let same_mode = t.bool()
+    let next = fixture(if same_path { "sample.ts" } else { "new.ts" }, if same_blob { A } else { B })
+    if !same_mode { next.mode = "100755" }
+    let reused = if trust_path { files.contains(next.path) } else { unchanged(files, next) }
+    reused == (same_path && same_blob && same_mode)
+}
+
+test "verify detects unsafe path-only cache hits across changes of content or mode" {
+    verify.property(seed: 12, trials: 96) { mut t => cache_trial(mut t, false) }
+    let result = verify.check(.{ seed: 12, trials: 96 }, { mut t => cache_trial(mut t, true) })
+    assert result is .Violated { .. }
+}
+
+test "each narrated decision opens its pinned evidence and stale cue numbers fail" {
+    let guide = question().get("record")?
+    let story = sequence(guide, A, "https://github.com/example/demo")?
+    assert story.steps[0].target == "https://github.com/example/demo/blob/$A/src/a.ts#L1-L1"
+    guide.steps[0].source = 0
+    assert (try sequence(guide, A, "https://github.com/example/demo")).is_err()
+    guide.steps[0].source = 2
+    assert (try sequence(guide, A, "https://github.com/example/demo")).is_err()
+}
+
+test "voice cues separate code identifiers into spoken words" {
+    assert spoken("renderReport.work_queue") == "render Report work queue"
+}
+
+test "only a canonical project URL or a local snapshot marker can become a source base" {
+    assert valid_web("repo:")
+    assert valid_web("https://github.com/sample-org/a.project_name")
+    for bad in ["", "file:///tmp/project", "https://github.com/a/..", "https://github.com/a", "https://github.com/a/b/blob", "https://github.com/user@host/a", "https://github.com/a/b?x=y", "https://example.org/a/b"] {
+        assert !valid_web(bad)
+    }
+    let tree = "100644 blob $A\tsrc/a.ts\0"
+    let data = "$A blob 17\nexport const a=1\n\n"
+    let manifest = collect(plan(tree, initial())?, std.bytes.of_str(data), A)?
+    let local = compile_catalog(manifest, question(), "repo:")?
+    let remote = compile_catalog(manifest, question(), "https://github.com/example/demo")?
+    assert local.pages[0].body.contains("repo:/blob/$A/src/a.ts")
+    assert remote.pages[0].body.contains("https://github.com/example/demo/blob/$A/src/a.ts")
+    assert (try compile_catalog(manifest, question(), "file:///tmp/project")).is_err()
+}

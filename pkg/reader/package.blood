@@ -1,0 +1,31 @@
+Package {
+    name: "reader"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "kc", caps: [.Fs, .Stdio, .Env] },
+        Dep {
+            name: "bm_command_palette"
+            source: .Git { url: "https://github.com/voidfab/bloodmagic.git", rev: "0e17913ac93e27e393db19bb429245ff20d116c2", path: "libs/ui/bm_command_palette" }
+            caps: []
+        },
+        Dep {
+            name: "bm_layout"
+            source: .Git { url: "https://github.com/voidfab/bloodmagic.git", rev: "0e17913ac93e27e393db19bb429245ff20d116c2", path: "libs/core/bm_layout" }
+            caps: []
+        },
+        Dep {
+            name: "bm_theme"
+            source: .Git { url: "https://github.com/voidfab/bloodmagic.git", rev: "0e17913ac93e27e393db19bb429245ff20d116c2", path: "libs/core/bm_theme" }
+            caps: []
+        },
+        Dep {
+            name: "bm_ui_draw"
+            source: .Git { url: "https://github.com/voidfab/bloodmagic.git", rev: "0e17913ac93e27e393db19bb429245ff20d116c2", path: "libs/gpu/bm_ui_draw" }
+            caps: []
+        },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+    ]
+}

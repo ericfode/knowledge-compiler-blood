@@ -1,0 +1,92 @@
+namespace kc
+
+pub fn invoke() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run(std.os.args()) catch {
+        Invalid { reason } => { std.sys.Stdio.eprintln(reason); return 1 },
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("Invalid input JSON"); return 1 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("Expected UTF-8"); return 1 },
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot read or write compiler files"); return 1 },
+    }
+    0
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Invalid } {
+    if args.len() == 2 && args[0] == "lint" {
+        lint(args[1])?
+        return
+    }
+    if args.len() == 3 && args[0] == "calls" {
+        let manifest = std.json.decode<Manifest>(read(args[1], "manifest.json")?)?
+        let summary = std.json.decode<Report>(read(args[1], "report.json")?)?
+        if manifest.revision != summary.revision || !valid_web(summary.web) { fail Invalid { reason: "Inconsistent snapshot" } }
+        let hits = Vec.new<Site>()
+        for item in manifest.files {
+            for call in item.facts.calls {
+                if named(call.caller, args[2]) || named(call.callee, args[2]) {
+                    let file = item.entry.path
+                    let target = "${summary.web}/blob/${manifest.revision}/${url_path(file)}#L${call.line}"
+                    hits.push(Site { path: file.clone(), call: call.clone(), target })
+                }
+            }
+        }
+        print_line(std.json.encode(hits))?
+        return
+    }
+    if args.len() == 3 && (args[0] == "query" || args[0] == "expand" || args[0] == "duplicate") {
+        let pages = std.json.decode<Vec<Page>>(read(args[1], "pages.json")?)?
+        let docs = documents(move pages)
+        if args[0] == "duplicate" { print_line(duplicate(docs, args[2]))? }
+        else { print_line(std.json.encode(search(docs, args[2], 10, args[0] == "expand")))? }
+        return
+    }
+    if (args.len() == 3 && args[0] == "plan") || (args.len() == 9 && args[0] == "compile") {
+        let previous = if args[2] == "-" { Manifest { revision: "", files: [] } }
+            else { std.json.decode<Manifest>(read(args[2], "manifest.json")?)? }
+        let work = plan(std.sys.Fs.read_text(args[1])?, previous)?
+        if args[0] == "plan" {
+            if !work.wanted.is_empty() { print_line(std.text.join(work.wanted, "\n"))? }
+            return
+        }
+        if !valid_hash(args[5]) { fail Invalid { reason: "Expected a full commit ID" } }
+        let bytes = std.sys.Fs.read(args[3])?
+        let manifest = collect(work, bytes.view_of(), args[5])?
+        let guides = Map.new<str, Guide>()
+        for entry in std.sys.Fs.list(args[6])? {
+            if !entry.name.ends_with(".json") { continue }
+            let name = entry.name.strip_suffix(".json") ?? ""
+            let guide = std.json.decode<Guide>(read(args[6], entry.name)?) catch {
+                std.json.Bad { .. } => { fail Invalid { reason: "Invalid guide $name" } }, _ => ?
+            }
+            guides.insert(move name, move guide)
+        }
+        let catalog = compile_catalog(manifest, guides, args[8])?
+        validate(catalog.pages)?
+        let summary = report(manifest, work, catalog, guides.len(), args[8])
+        save(args[4], manifest, catalog, summary, std.sys.Fs.read_text(args[7])?)?
+        print_line("${summary.entries} entries, ${summary.extracted} blobs read, ${summary.reused} reused, ${summary.removed} removed, ${summary.guides} guides, ${summary.withheld} need review")?
+        return
+    }
+    fail Invalid { reason: "Usage: kc query|expand|duplicate|calls VAULT TEXT, kc lint VAULT. Use ./refresh to compile." }
+}
+
+priv fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))?
+}
+
+@derive(std.Json)
+priv struct Site {
+    priv path: str
+    priv call: Call
+    priv target: str
+}
+
+priv fn named(path: str, symbol: str) -> bool {
+    path == symbol || path.ends_with(".$symbol")
+}
+
+test "call lookup matches a whole name or its final member" {
+    assert named("Gate.restore", "restore")
+    assert named("Gate.restore", "Gate.restore")
+    assert !named("Gate.restore", "store")
+    assert !named("Gate.restore_all", "restore")
+}

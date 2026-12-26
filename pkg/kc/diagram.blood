@@ -1,0 +1,135 @@
+namespace kc
+
+@derive(std.Json)
+pub struct Step {
+    pub title: str
+    pub narration: str
+    pub target: str
+}
+
+@derive(std.Json)
+pub struct Diagram {
+    pub title: str
+    pub steps: Vec<Step>
+}
+
+@derive(std.Json)
+priv struct Cue {
+    priv title: str
+    priv narration: str
+    priv source: u64
+}
+
+priv fn sequence(guide: Guide, revision: str, web: str) -> Diagram fails { Invalid } {
+    let diagram = Diagram { title: guide.title.clone(), steps: [] }
+    for item in guide.steps {
+        if item.source == 0 || item.source > guide.sources.len() || item.title.trim_view().is_empty() || item.narration.trim_view().is_empty() {
+            fail Invalid { reason: "Invalid diagram step in ${guide.title}" }
+        }
+        let ref = guide.sources[item.source - 1]
+        diagram.steps.push(Step {
+            title: item.title.clone(), narration: item.narration.clone(),
+            target: "$web/blob/$revision/${url_path(ref.path)}#L${ref.first}-L${ref.last}"
+        })
+    }
+    if diagram.steps.is_empty() { fail Invalid { reason: "Guide needs diagram steps in ${guide.title}" } }
+    diagram
+}
+
+priv fn tour(page: Page, labels: Map<str,str>, summaries: Map<str,str>) -> Diagram {
+    let home = page.id == "index.md"
+    let diagram = Diagram { title: "Explore ${page.title}", steps: [] }
+    let groups = Set.new<str>()
+    for id in page.links {
+        if id == "index.md" { continue }
+        if diagram.steps.len() >= 7 { break }
+        if home && id.starts_with("wiki/concepts/") && !groups.insert(id.split("-")[0].clone()) { continue }
+        let .Some(title) = labels.get_cloned(id) else { continue }
+        let narration = summaries.get(id) ?? "Explore ${spoken(title)} in this snapshot."
+        diagram.steps.push(Step { title, narration, target: id.clone() })
+    }
+    diagram
+}
+
+priv fn code_tour(manifest: Manifest, rows: [u64], web: str) -> Diagram {
+    let diagram = Diagram { title: "Code relationships", steps: [] }
+    let used = Set.new<str>()
+    for pass in 0..2 {
+        for i in rows {
+            let item = manifest.files[i]
+            let file = item.entry.path
+            let name = std.path.file_name(file) ?? file.clone()
+            for call in item.facts.calls {
+                let key = "$file#${call.caller}"
+                if !used.insert(key) { continue }
+                let title = if call.r#test { "Test → ${call.callee}" } else { "${call.caller} → ${call.callee}" }
+                let origin = if call.r#test { "The test “${call.caller}”" } else { spoken(call.caller) }
+                let voice = "$origin calls ${spoken(call.callee)} in ${spoken(name)} at line ${call.line}."
+                let target = "$web/blob/${manifest.revision}/${url_path(file)}#L${call.line}"
+                diagram.steps.push(Step { title, narration: voice, target })
+                if diagram.steps.len() == 8 { return diagram }
+                if pass == 0 { break }
+            }
+        }
+    }
+    if !diagram.steps.is_empty() { return diagram }
+    diagram.title = "Source files"
+    for i in rows {
+        let item = manifest.files[i]
+        let file = item.entry.path
+        let name = std.path.file_name(file) ?? file.clone()
+        let detail = if !item.facts.tests.is_empty() {
+            "The first named test checks ${item.facts.tests[0].split(":L")[0]}."
+        } else if !item.facts.symbols.is_empty() {
+            "The first declaration in the index is ${spoken(item.facts.symbols[0].split(":L")[0])}."
+        } else if item.kind == "binary" || item.kind == "symlink" || item.kind == "gitlink" {
+            "This is a ${item.kind} entry. The catalog only records its metadata."
+        } else { "This file contains ${item.lines} lines." }
+        let target = if item.kind == "gitlink" { "tree" } else { "blob" }
+        diagram.steps.push(Step { title: name.clone(), narration: "${spoken(name)}. $detail", target: "$web/$target/${manifest.revision}/${url_path(file)}" })
+        if diagram.steps.len() == 8 { break }
+    }
+    diagram
+}
+
+priv fn spoken(name: str) -> str {
+    let result = ""
+    let lower = false
+    for ch in name.chars() {
+        if ch == '_' || ch == '-' || ch == '/' || ch == '.' {
+            result.push(" ")
+        } else {
+            if lower && ch >= 'A' && ch <= 'Z' { result.push(" ") }
+            result.push_scalar(ch)
+        }
+        lower = ch >= 'a' && ch <= 'z'
+    }
+    result.trim()
+}
+
+priv fn validate_diagrams(diagrams: Map<str, Diagram>, pages: Vec<Page>, revision: str, web: str) fails { Invalid } {
+    if diagrams.len() != pages.len() { fail Invalid { reason: "Diagram count differs from page count" } }
+    for page in pages {
+        let .Some(diagram) = diagrams.get_view(page.id) else { fail Invalid { reason: "Missing diagram for ${page.id}" } }
+        if diagram.steps.is_empty() { fail Invalid { reason: "Empty diagram for ${page.id}" } }
+        for step in diagram.steps {
+            let target = step.target
+            if !diagrams.contains(target) && !target.starts_with("$web/blob/$revision/") && !target.starts_with("$web/tree/$revision/") {
+                fail Invalid { reason: "Missing diagram target $target" }
+            }
+        }
+    }
+}
+
+priv fn call_examples(mut body: str, item: File, revision: str, web: str) {
+    if item.facts.calls.is_empty() { return }
+    let url = "$web/blob/$revision/${url_path(item.entry.path)}"
+    let shown = Set.new<str>()
+    for call in item.facts.calls {
+        if !shown.insert(call.caller.clone()) { continue }
+        let origin = if call.r#test { "Test · ${call.caller}" } else { call.caller.clone() }
+        body.push("- [L${call.line} · ${label(origin)} → ${label(call.callee)}]($url#L${call.line})\n")
+        if shown.len() == 4 { break }
+    }
+    body.push("\n")
+}

@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+from concurrent.futures import ThreadPoolExecutor
+import json
+import math
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+FPS = 12
+reader = Path(__file__).resolve().parent / "bin" / "reader"
+
+
+def render(vault, page, output, temp):
+    for name in ("pages.json", "report.json", "diagrams.json"):
+        shutil.copyfile(vault / name, temp / name)
+    scenes = json.loads((temp / "diagrams.json").read_text())[page]["steps"]
+    frame = 0
+    jobs = []
+    audio = []
+    filters = []
+    for i, scene in enumerate(scenes):
+        text = scene["narration"].replace("[", " ").replace("]", " ").replace("\n", " ")
+        track = temp / f"scene-{i}.aiff"
+        subprocess.run(["/usr/bin/say", "-r", "175", "-o", track], input=text.encode(), check=True)
+        duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                                  "-of", "csv=p=0", track]))
+        if duration <= 0:
+            raise SystemExit("System voice returned no audio.")
+        count = math.ceil((duration + 0.38) * FPS)
+        audio.extend(["-i", str(track)])
+        filters.append(f"[{i+1}:a]apad,atrim=duration={count / FPS},asetpts=PTS-STARTPTS[a{i}]")
+        for local in range(count):
+            jobs.append((frame, i + 1, round(1000 * local / FPS)))
+            frame += 1
+
+    def capture(job):
+        number, step, ms = job
+        subprocess.run([reader, temp, "--page", page, "--step", str(step), "--frame-ms", str(ms),
+                        "--picture", temp / f"frame-{number:05}.png"], check=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for _ in pool.map(capture, jobs):
+            pass
+    filters.append("".join(f"[a{i}]" for i in range(len(scenes))) + f"concat=n={len(scenes)}:v=0:a=1[narration]")
+    subprocess.run(["ffmpeg", "-v", "error", "-n", "-framerate", str(FPS), "-i", temp / "frame-%05d.png", *audio,
+                    "-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[narration]",
+                    "-vf", "scale=1860:-2:flags=lanczos", "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output], check=True)
+    print(f"{len(scenes)} narrated steps, {frame} frames, {output}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        raise SystemExit("Usage: ./movie VAULT PAGE_ID OUTPUT.mp4")
+    with tempfile.TemporaryDirectory(prefix="library-movie-") as work:
+        render(Path(sys.argv[1]).resolve(), sys.argv[2], Path(sys.argv[3]).resolve(), Path(work))

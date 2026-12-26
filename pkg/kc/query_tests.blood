@@ -1,0 +1,60 @@
+namespace kc
+
+priv fn ranking_fixture() -> Vec<Page> {
+    [
+        Page { id: "wiki/concepts/replay.md", title: "Blood replay", aliases: "Rerun", tags: "trace", headings: "Proof", body: "Step [book](../sources/page.md)", links: ["wiki/sources/page.md"] },
+        Page { id: "wiki/entities/gate.md", title: "Gate", aliases: "check", tags: "build", headings: "lint", body: "replay", links: [] },
+        Page { id: "wiki/sources/page.md", title: "Flight book", aliases: "history", tags: "evidence", headings: "trace", body: "Blood replay", links: [] },
+    ]
+}
+
+test "identifier tokens retain the original and split acronyms" {
+    let terms: Vec<str> = []
+    tokenize("AND near BigQueryTable HTTPServerV2 6 a over_full", .All) { term => terms.push(term.clone()) }
+    assert terms == ["bigquerytable", "big", "query", "table", "httpserverv2", "http", "server", "v2", "6", "over", "full"]
+}
+
+test "the five field BM25 scores match Knowledge Compiler to four decimal places" {
+    let pages = ranking_fixture()
+    let hits = search(pages, "replay AND trace replay", 0, false)
+    assert hits.len() == 3
+    assert hits[0].title == "Blood replay"
+    assert hits[0].score == 1.578
+    assert hits[1].title == "Flight book"
+    assert hits[1].score == 0.8385
+    assert hits[2].title == "Gate"
+    assert hits[2].score == 0.1606
+    assert search(pages, "Rerun", 1, false)[0].title == "Blood replay"
+    assert search(pages, "replay", 1, false).len() == 1
+    assert search(pages, "AND/OR not near", 1, false).is_empty()
+    assert search(pages, "missing", 10, true).is_empty()
+    assert search([], "replay", 10, false).is_empty()
+}
+
+test "one hop scores match the upstream link weight in both directions without pulling anchors" {
+    let pages = ranking_fixture()
+    let hits = search(pages, "Proof", 10, true)
+    assert hits.len() == 2
+    assert hits[0].score == 1.5106
+    assert hits[1].title == "Flight book"
+    assert hits[1].score == 0.0836
+    assert search(pages, "history", 10, true)[1].title == "Blood replay"
+    pages[2].links.push("wiki/entities/gate.md")
+    pages[0].links.push("wiki/concepts/replay.md")
+    pages[0].links.push("missing.md")
+    assert search(pages, "Proof", 10, true).len() == 2
+    pages[1].id = "wiki/entities/index.md"
+    pages[0].links.push("wiki/entities/index.md")
+    assert search(pages, "Proof", 10, true).len() == 2
+}
+
+test "duplicate detection checks aliases, stems and partial title matches" {
+    let pages = ranking_fixture()
+    pages[0].aliases = "event replay\nRerun"
+    assert duplicate(pages, "event-replay") == "exists"
+    assert duplicate(pages, "Page.md") == "exists"
+    assert duplicate(pages, "FlightBook") == "exists"
+    assert duplicate(pages, "flight book recorder") == "probable"
+    assert duplicate(pages, "star base") == "unknown"
+    assert duplicate(pages, "") == "unknown"
+}

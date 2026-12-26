@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
+shopt -s nullglob
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+[[ $# -eq 2 || $# -eq 3 ]] || die "usage: refresh REPO OUT [--fetch | REV]"
+tool=$(cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(cd -- "$1" && pwd -P)
+mkdir -p -- "$2"
+out=$(cd -- "$2" && pwd -P)
+kc="$tool/bin/kc"
+[[ -x $kc ]] || die "No executable compiler at $kc"
+command -v flock >/dev/null || die "Install flock for serialized refreshes"
+exec 9>>"$out/.kc.lock"
+flock -x 9
+scratch=$(mktemp -d "$out/.refresh.XXXXXXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+
+guides=""
+if [[ ${KC_GUIDES+x} ]]; then
+    if [[ -n $KC_GUIDES ]]; then
+        [[ -d $KC_GUIDES ]] || die "KC_GUIDES must be a directory"
+        guides=$(cd -- "$KC_GUIDES" && pwd -P)
+    fi
+elif [[ $repo = "$tool" && -d $tool/guides ]]; then
+    guides="$tool/guides"
+fi
+if [[ -z $guides ]]; then
+    guides="$scratch/guides"
+    mkdir "$guides"
+fi
+
+web_base() {
+    local remote path
+    if [[ ${KC_WEB+x} ]]; then
+        remote=$KC_WEB
+    else
+        remote=$(git -C "$repo" config --get remote.origin.url 2>/dev/null || true)
+        case $remote in
+            git@github.com:*) remote="https://github.com/${remote#git@github.com:}" ;;
+            ssh://git@github.com/*|ssh://github.com/*) remote="https://github.com/${remote#*github.com/}" ;;
+        esac
+    fi
+    path=${remote%/}
+    path=${path%.git}
+    if [[ $path =~ ^https://github\.com/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._-]{1,100}$ && $path != */. && $path != */.. ]]; then
+        printf '%s\n' "$path"
+    elif [[ -n ${KC_WEB:-} ]]; then
+        die "KC_WEB must be https://github.com/OWNER/REPO or empty"
+    else
+        printf 'repo:\n'
+    fi
+}
+
+inputs() (
+    cd "$tool"
+    set -- refresh bin/kc assets/graph.html "$guides"/*.json
+    {
+        printf '%s\0' "$web" "$@"
+        git hash-object --no-filters -- "$@"
+    } | git hash-object --stdin
+)
+
+digest() (
+    cd "$1" || return 1
+    find . ! -path ./.kc-state -type f | sort >"$scratch/files" || return 1
+    {
+        cat "$scratch/files"
+        git hash-object --no-filters --stdin-paths <"$scratch/files"
+    } | git hash-object --stdin
+)
+
+intact() {
+    [[ -d $1 && ! -L $1 && -f $1/.kc-state ]] || return 1
+    local marker revision binary key checksum
+    read -r marker revision binary key checksum <"$1/.kc-state" || return 1
+    [[ $marker = kc-generation-v1 ]] || return 1
+    local actual
+    actual=$(digest "$1") || return 1
+    [[ $actual = "$checksum" ]]
+}
+
+web=$(web_base)
+ref=${3:-refs/remotes/origin/main}
+if [[ $ref = --fetch ]]; then
+    git -C "$repo" fetch --no-tags --no-recurse-submodules origin '+refs/heads/main:refs/remotes/origin/main'
+    ref=refs/remotes/origin/main
+fi
+revision=$(git -C "$repo" rev-parse --verify --end-of-options "$ref^{commit}")
+binary=$(git hash-object --no-filters "$kc")
+key=$(inputs)
+prior=-
+previous=-
+if [[ -L $out/current ]]; then
+    name=$(readlink "$out/current")
+    [[ $name =~ ^kc-[A-Za-z0-9]{12}$ ]] || die "Unexpected current link in $out"
+    prior="$out/$name"
+    if intact "$prior"; then
+        read -r marker old_revision old_binary old_key checksum <"$prior/.kc-state"
+        if [[ $old_binary = "$binary" ]]; then
+            if [[ $old_revision != "$revision" || $old_key != "$key" ]]; then
+                previous="$prior"
+            elif "$kc" lint "$prior"; then
+                printf 'unchanged %s %s\n' "$revision" "$out/current"
+                exit 0
+            fi
+        fi
+    fi
+elif [[ -e $out/current ]]; then
+    die "Refusing to replace a non-symlink at $out/current"
+fi
+
+git -C "$repo" ls-tree --full-tree -r -z "$revision" >"$scratch/tree"
+"$kc" plan "$scratch/tree" "$previous" >"$scratch/want"
+git -C "$repo" cat-file --batch <"$scratch/want" >"$scratch/blobs"
+next="$scratch/generation"
+mkdir "$next"
+"$kc" compile "$scratch/tree" "$previous" "$scratch/blobs" "$next" "$revision" "$guides" "$tool/assets/graph.html" "$web"
+for file in manifest.json pages.json diagrams.json report.json index.md graph.html; do
+    [[ -s $next/$file ]] || die "Incomplete generation, missing $file"
+done
+"$kc" lint "$next"
+[[ $(inputs) = "$key" ]] || die "Compiler or guides changed during refresh. Retry."
+checksum=$(digest "$next")
+printf 'kc-generation-v1 %s %s %s %s\n' "$revision" "$binary" "$key" "$checksum" >"$next/.kc-state"
+name=kc-${scratch##*.}
+[[ ! -e $out/$name && ! -L $out/$name ]] || die "Generation name collision"
+mv "$next" "$out/$name"
+ln -s "$name" "$scratch/current"
+case $(uname -s) in
+    Darwin) mv -hf "$scratch/current" "$out/current" ;;
+    *) mv -Tf "$scratch/current" "$out/current" ;;
+esac
+printf 'published %s %s\n' "$revision" "$out/current"
+
+if [[ ${KC_PRUNE:-0} = 1 ]]; then
+    for old in "$out"/kc-????????????; do
+        if [[ $old != "$prior" && $old != "$out/$name" ]] && intact "$old"; then
+            rm -rf -- "$old"
+        fi
+    done
+fi

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${PATH:-/usr/bin:/bin}:/opt/homebrew/bin:/usr/local/bin"
+export KC_PRUNE=${KC_PRUNE:-1} GIT_TERMINAL_PROMPT=0
+
+usage() {
+    cat <<'EOF'
+Usage: ./library [--local | --offline] [reader | map | graph | query TEXT | expand TEXT | duplicate TEXT | calls SYMBOL | lint]
+       ./library [--local] ask PAGE QUESTION
+       ./library [--local] update | watch
+
+Fetch origin/main before opening the reader (default), graph or CLI.
+map opens the native graph. graph opens the offline HTML version.
+--local indexes the committed HEAD without fetching.
+--offline checks and uses the last published snapshot without fetching.
+update refreshes once. watch repeats and retries failures after KC_INTERVAL seconds.
+KC_REPO defaults to this tool's checkout. KC_OUT defaults to .library inside it.
+KC_GUIDES selects a guide directory. Only this checkout uses guides/ by default.
+KC_WEB overrides the detected GitHub URL. Set it to an empty string to disable links.
+KC_INTERVAL defaults to 300. Set KC_PRUNE=0 to keep all snapshots.
+EOF
+}
+
+action=reader
+offline=0
+ref=--fetch
+case ${1:-} in
+    --local) ref=HEAD; shift ;;
+    --offline) offline=1; shift ;;
+esac
+if (( $# )); then action=$1; shift; fi
+case $action in
+    -h|--help) usage; exit 0 ;;
+    query|expand|duplicate|calls) [[ $# -gt 0 ]] || { usage >&2; exit 2; } ;;
+    ask) [[ $# -ge 2 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
+    reader|map|graph|lint) [[ $# -eq 0 ]] || { usage >&2; exit 2; } ;;
+    update|watch) [[ $# -eq 0 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+root=$(cd -- "$(dirname -- "$0")" && pwd -P)
+export KC_ASK_HELPER="$root/ask"
+export KC_REPO=${KC_REPO:-$root}
+export KC_OUT=${KC_OUT:-$root/.library}
+kc="$root/bin/kc"
+
+refresh_snapshot() {
+    "$root/refresh" "$KC_REPO" "$KC_OUT" "$ref"
+}
+
+case $action in
+    update) refresh_snapshot; exit ;;
+    watch)
+        interval=${KC_INTERVAL:-300}
+        [[ $interval =~ ^[1-9][0-9]*$ ]] || { echo "KC_INTERVAL requires whole positive seconds" >&2; exit 2; }
+        while true; do
+            if ! refresh_snapshot; then
+                printf 'Refresh failed. Keeping the last snapshot and retrying in %s seconds.\n' "$interval" >&2
+            fi
+            sleep "$interval"
+        done
+        ;;
+esac
+
+if (( ! offline )) && ! refresh_snapshot >&2; then
+    echo "Refresh failed. Use --offline to explicitly read a previous snapshot." >&2
+    exit 1
+fi
+[[ -d $KC_OUT/current ]] || { echo "No snapshot at $KC_OUT/current. Run ./library update." >&2; exit 1; }
+vault="$(cd -- "$KC_OUT" && pwd -P)/current"
+if (( offline )) && [[ $action != lint ]]; then "$kc" lint "$vault"; fi
+case $action in
+    ask) page=$1; shift; printf '%s\n' "$*" | "$root/ask" "$vault" "$page" - ;;
+    reader) exec "$root/bin/reader" "$vault" ;;
+    map) exec "$root/bin/reader" "$vault" --graph ;;
+    graph) exec open "$vault/graph.html" ;;
+    lint) exec "$kc" lint "$vault" ;;
+    *) exec "$kc" "$action" "$vault" "$*" ;;
+esac

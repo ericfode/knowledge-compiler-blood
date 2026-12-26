@@ -1,0 +1,70 @@
+namespace reader
+
+priv const SAMPLE_WEB: str = "https://github.com/example/project"
+priv const SAMPLE_REV: str = "0123456789abcdef0123456789abcdef01234567"
+
+priv fn fixture() -> Library {
+    let pages: Vec<kc.Page> = [
+        kc.Page { id: "wiki/entities/plans.md", title: "Plans", aliases: "", tags: "", headings: "", body: "# Plans\n\n[Orders](../../wiki/sources/orders.md)", links: ["wiki/sources/orders.md"] },
+        kc.Page { id: "wiki/concepts/users.md", title: "User assignments", aliases: "", tags: "guide\ncontrol", headings: "", body: "# User assignments\n\nReconcile accounts.", links: [] },
+        kc.Page { id: "wiki/sources/orders.md", title: "Orders", aliases: "", tags: "", headings: "", body: "# Orders\n\nReconcile receipts.", links: [] },
+        kc.Page { id: "index.md", title: "Example", aliases: "", tags: "", headings: "", body: "# Example\n\nReconcile.", links: [] },
+    ]
+    Library.new(move pages, SAMPLE_WEB, SAMPLE_REV, 3, 0)
+}
+
+test "full text hits match the CLI and keys move between them" {
+    let s = fixture()
+    assert s.current == 1
+    s.update(.Input("reconcile"))
+    let hits = kc.search(s.docs, "reconcile", 0, false)
+    assert s.hits.len() == 2
+    assert s.pages[s.current].id == hits[0].id
+    s.update(.Step(1))
+    assert s.pages[s.current].id == hits[1].id
+    s.update(.Back)
+    assert s.pages[s.current].id == hits[0].id
+    s.update(.Input("qxyzxyz"))
+    assert s.hits.is_empty()
+    s.update(.Step(-1))
+    s.update(.Clear)
+    assert s.hits == [1]
+}
+
+test "Bloodmagic finds abbreviated titles when no full text terms match" {
+    let s = fixture()
+    s.update(.Input("usrasgn"))
+    assert s.fuzzy
+    assert s.hits == [1]
+}
+
+test "opening a source externally requires the repository and revision of the snapshot" {
+    let s = fixture()
+    s.update(.Browse(.Components))
+    assert s.current == 0
+    let target = s.blocks[0].target.clone() ?? ""
+    s.update(.Follow(move target))
+    assert s.current == 2
+    s.update(.Follow("file:///etc/passwd"))
+    assert s.source.is_none()
+    for target in ["$SAMPLE_WEB/blob/main/plan.ts", "https://github.com/example/other/tree/$SAMPLE_REV/path", "repo:/blob/$SAMPLE_REV/plan.ts"] {
+        s.update(.Follow(target.clone()))
+        assert s.source.is_none()
+    }
+    let url = "$SAMPLE_WEB/blob/$SAMPLE_REV/plan.ts#L2"
+    s.update(.Follow(url.clone()))
+    assert s.source == .Some(url)
+    s.update(.Back)
+    assert s.current == 0
+}
+
+test "the Bloodmagic layout keeps two independent reading panes at minimum and wide sizes" {
+    for w in [860.0f32, 1240.0f32, 1800.0f32] {
+        let b = Layout.solve(w, 820.0)
+        assert b.bar.h == 50.0
+        assert b.rail.w >= 302.0
+        assert b.page.x == b.rail.w + 1.0
+        assert b.page.w >= 556.0
+        assert b.page.bottom() == 820.0
+    }
+}

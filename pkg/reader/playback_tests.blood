@@ -1,0 +1,73 @@
+namespace reader
+
+priv fn cue_book() -> Library {
+    let s = fixture()
+    s.diagrams.insert("wiki/concepts/users.md", kc.Diagram {
+        title: "Accounts"
+        steps: [
+            kc.Step { title: "Load", narration: "Load accounts", target: "index.md" },
+            kc.Step { title: "Move", narration: "Move accounts", target: "wiki/sources/orders.md" }
+        ]
+    })
+    s.control(.Diagram)
+    s
+}
+
+test "opening a diagram does not speak and voice follows completion rather than an estimated clock" {
+    let s = cue_book()
+    assert !s.player.playing && s.player.voice
+    s.update(.Playback(.Play))
+    s.player.advance(0, false)
+    s.player.advance(10_000, false)
+    assert s.player.at == 0 && s.player.fraction() < 1.0
+    s.player.advance(11_000, true)
+    assert s.player.at == 1 && s.player.playing
+    s.player.advance(12_000, true)
+    assert !s.player.playing && s.player.done && s.player.fraction() == 1.0
+    s.control(.Play)
+    assert s.player.at == 0 && s.player.playing
+    s.update(.Follow("wiki/sources/orders.md"))
+    assert !s.player.playing && s.player.steps.is_empty()
+}
+
+test "muted playback respects pause, seeks and selected page changes" {
+    let s = cue_book()
+    s.control(.Voice)
+    s.control(.Play)
+    s.player.advance(300, false)
+    s.player.advance(1700, false)
+    assert s.player.fraction() == 0.5
+    s.control(.Play)
+    s.player.advance(9000, false)
+    assert s.player.fraction() == 0.5
+    s.control(.Play)
+    s.player.advance(10000, false)
+    s.player.advance(11400, false)
+    assert s.player.at == 1
+    s.control(.Reset)
+    assert s.player.at == 0 && s.player.playing
+    s.control(.Seek(1))
+    assert s.player.at == 1 && !s.player.playing
+    s.control(.Seek(2))
+    assert s.player.at == 1
+    s.update(.Browse(.Sources))
+    assert s.player.steps.is_empty()
+    s.control(.Diagram)
+    assert s.player.steps.is_empty()
+}
+
+test "narration failure keeps the diagram running silently" {
+    let s = cue_book()
+    s.control(.Play)
+    s.player.voice_failed()
+    s.player.advance(1000, false)
+    s.player.advance(3800, false)
+    assert s.player.unavailable && !s.player.voice && s.player.at == 1
+}
+
+test "the active step follows its connecting arrows in a short window" {
+    assert diagram_range(1, 2, 3) == (0, 2)
+    assert diagram_range(0, 12, 5) == (0, 5)
+    assert diagram_range(6, 12, 5) == (4, 9)
+    assert diagram_range(11, 12, 5) == (7, 12)
+}

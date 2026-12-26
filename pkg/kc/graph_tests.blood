@@ -1,0 +1,54 @@
+namespace kc
+
+priv fn sample_node(id: str, links: Vec<str>) -> Page {
+    Page { id: id.clone(), title: id.clone(), tags: "code\nindex", aliases: "", headings: "", body: "body", links: links.clone() }
+}
+
+test "graph coordinates and ranks match the upstream viewer on a three node graph with a sink" {
+    let b = "wiki/sources/blood-runtime-core.md"
+    let c = "wiki/entities/events.md"
+    let pages: Vec<Page> = [sample_node("index.md", [b.clone(), c.clone()]), sample_node(b, [c.clone()]), sample_node(c, [])]
+    let data = std.json.decode<Graph>(graph(pages, "__GRAPH_JSON_PAYLOAD__", "abc"))?
+    assert data.edges.len() == 3
+    assert data.nodes[0].pagerank == 0.0
+    assert data.nodes[1].pagerank == 0.2597
+    assert data.nodes[2].pagerank == 1.0
+    let n = data.nodes[1]
+    assert n.group == "source"
+    assert n.x == 111.41
+    assert n.y == 352.45
+    assert n.z == 224.34
+    assert n.tags.len() == 2
+}
+
+test "empty and equally ranked graphs stay finite and ignore repeated unknown and self links" {
+    assert std.json.decode<Graph>(graph([], "__GRAPH_JSON_PAYLOAD__", "abc"))?.nodes.is_empty()
+    let data = std.json.decode<Graph>(graph([sample_node("a", ["b", "b", "a", "c"]), sample_node("b", ["a"])], "__GRAPH_JSON_PAYLOAD__", "abc"))?
+    assert data.edges.len() == 2
+    assert data.nodes[0].pagerank == 0.0
+    assert data.nodes[1].pagerank == 0.0
+}
+
+test "graph content cannot close the payload element and decodes losslessly" {
+    let page = sample_node("index.md", [])
+    page.body = "零</SCRIPT>&<!--\u{2028}\u{2029}__GRAPH_JSON_PAYLOAD__"
+    let text = graph([page.clone()], "__GRAPH_JSON_PAYLOAD__", "a<b")
+    assert !text.contains("<")
+    assert !text.contains(">")
+    assert !text.contains("&")
+    assert !text.contains("\u{2028}")
+    assert !text.contains("\u{2029}")
+    let value = std.json.decode<Graph>(text)?
+    assert value.revision == "a<b"
+    assert value.nodes[0].markdown == page.body
+}
+
+test "standalone graph uses the same BloodMagic surface and accent as the reader" {
+    let html = graph([], "__BLOODMAGIC_STYLES__ __GRAPH_JSON_PAYLOAD__", "a")
+    let theme = bm_theme.theme_post_industrial()
+    assert html.contains("--accent:${css_color(theme.accent)};")
+    assert html.contains("--panel:${css_color(theme.bg_surface)};")
+    assert html.contains("--bg:${css_color(bm_theme.theme_paper_light().bg_canvas)};")
+    assert css_color(bm_theme.Rgba.from_u8(1, 32, 15, 127)) == "#01200f7f"
+    assert !html.contains("__BLOODMAGIC_STYLES__")
+}

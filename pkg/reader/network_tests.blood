@@ -1,0 +1,43 @@
+namespace reader
+
+priv fn graph_page(id: str, move links: Vec<str>) -> kc.Page {
+    kc.Page { id: id.clone(), title: id.clone(), aliases: "", tags: "", headings: "", body: "", links }
+}
+
+priv fn network(pages: Vec<kc.Page>) -> Network {
+    let positions = Map.new<str, u64>()
+    for i in 0..pages.len() { positions.insert(pages[i].id.clone(), i) }
+    Network.new(pages, positions)
+}
+
+test "network keeps page order and one undirected edge per distinct resolved link" {
+    let g = network([
+        graph_page("wiki/sources/a", ["wiki/sources/a", "wiki/entities/b", "missing", "wiki/entities/b"]),
+        graph_page("wiki/entities/b", ["wiki/sources/a", "wiki/concepts/c"]),
+        graph_page("wiki/concepts/c", []),
+        graph_page("index.md", ["wiki/entities/b"])
+    ])
+    assert g.edges.len() == 3
+    assert g.nodes[0].kind == .Source && g.nodes[0].neighbors == [1]
+    assert g.nodes[1].kind == .Component && g.nodes[1].neighbors == [0, 2, 3]
+    assert g.nodes[2].kind == .Guide && g.nodes[2].neighbors == [1]
+    assert g.nodes[3].kind == .Index && g.nodes[3].neighbors == [1]
+    assert g.nodes[3].x == 0.0 && g.nodes[3].y == 0.0
+    assert g.nodes[1].weight == 1.0 && g.nodes[2].weight < 1.0
+}
+
+test "empty and isolated pages have a deterministic bounded layout" {
+    assert network([]).nodes.is_empty()
+    let single = network([graph_page("index.md", [])])
+    assert single.nodes[0].weight == 0.0 && single.nodes[0].z == 0.0
+    let pages: Vec<kc.Page> = []
+    for i in 0..36 { pages.push(graph_page("wiki/sources/$i", [])) }
+    let a = network(pages)
+    let b = network(pages)
+    for i in 0..pages.len() {
+        let v = a.nodes[i]
+        assert v.x.abs() <= 1.0 && v.y.abs() <= 1.0 && v.z.abs() <= 0.5
+        assert v.x == b.nodes[i].x && v.y == b.nodes[i].y && v.z == b.nodes[i].z
+        for j in 0..i { assert v.x != a.nodes[j].x || v.y != a.nodes[j].y }
+    }
+}

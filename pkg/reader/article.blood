@@ -1,0 +1,58 @@
+namespace reader
+
+struct Block {
+    text: str
+    kind: Kind
+    target: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+enum Kind { Section, Paragraph, Link, Meta }
+
+fn article(id: str, body: str, web: str, revision: str) -> Vec<Block> {
+    let blocks = Vec.new<Block>()
+    let source = id.starts_with("wiki/sources/")
+    for raw in body.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("# ") { continue }
+        let heading = line.starts_with("## ")
+        let item = line.strip_prefix("## ") ?? line.strip_prefix("- ") ?? line.clone()
+        let kind: Kind = if heading { .Section } else if source || line.starts_with("Source snapshot ") { .Meta } else { .Paragraph }
+        let plain = item.replace("`", "").replace("**", "")
+        let start = plain.find("[") ?? plain.len()
+        let mid = plain.find("](") ?? plain.len()
+        if start < mid && mid < plain.len() {
+            let end = plain.find_from(")", mid + 2) ?? plain.len()
+            if end < plain.len() {
+                let text = "${plain[0..start]}${plain[start + 1..mid]}${plain[end + 1..plain.len()]}"
+                let target = article_target(id, plain[mid + 2..end], web, revision)
+                blocks.push(Block { text: move text, kind: if target.is_some() { .Link } else { kind }, target })
+                continue
+            }
+        }
+        blocks.push(Block { text: move plain, kind })
+    }
+    blocks
+}
+
+priv fn article_target(id: str, address: str, web: str, revision: str) -> Option<str> {
+    if source_link(web, revision, address) { return .Some(address.clone()) }
+    if !address.ends_with(".md") || address.contains(":") || address.starts_with("/") { return .None }
+    let link = std.path.normalize(std.path.join(std.path.parent(id) ?? "", address))
+    if link == "index.md" || link.starts_with("wiki/") { .Some(move link) } else { .None }
+}
+
+fn source_link(web: str, revision: str, address: str) -> bool {
+    if web == "repo:" || !address.starts_with("https://github.com/") { return false }
+    if !kc.valid_web(web) || !kc.valid_hash(revision) { return false }
+    let rest = address.strip_prefix("$web/blob/$revision/") ?? address.strip_prefix("$web/tree/$revision/") ?? ""
+    let path = std.text.lower(rest.split("#")[0])
+    if path.is_empty() || path.contains("%2e") || path.contains("%2f") || path.contains("%5c") { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    for c in std.bytes.of_str(rest) {
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '-' && c != '_' && c != '/' && c != '%' && c != '#' { return false }
+    }
+    true
+}

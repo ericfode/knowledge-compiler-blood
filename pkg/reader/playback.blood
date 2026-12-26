@@ -1,0 +1,156 @@
+namespace reader
+
+@derive(Copy, Eq)
+enum Control {
+    Diagram
+    Play
+    Voice
+    Reset
+    Seek { index: u64 }
+}
+
+struct Player {
+    steps: Vec<kc.Step> = []
+    title: str = ""
+    at: u64 = 0
+    playing: bool = false
+    voice: bool = true
+    unavailable: bool = false
+    done: bool = false
+    elapsed: u64 = 0
+    last: Option<u64> = .None
+}
+
+fn Library.control(mut s: Library, action: Control) {
+    if action is .Diagram {
+        if !s.player.steps.is_empty() { s.player.close(); return }
+        let .Some(diagram) = s.diagrams.get_cloned(s.pages[s.current].id) else { return }
+        s.player.title = move diagram.title
+        s.player.steps = move diagram.steps
+        s.player.cue(0, false)
+    } else { s.player.press(action) }
+}
+
+fn Player.close(mut p: Player) {
+    p.steps.clear()
+    p.title = ""
+    p.cue(0, false)
+}
+
+fn Player.press(mut p: Player, action: Control) {
+    if p.steps.is_empty() { return }
+    match action {
+        .Play => {
+            if p.playing {
+                p.playing = false
+                p.last = .None
+            } else if p.done { p.cue(0, true) }
+            else if p.voice { p.cue(p.at, true) }
+            else { p.playing = true }
+        }
+        .Voice => {
+            p.voice = !p.voice
+            p.unavailable = false
+            if p.playing && p.voice { p.cue(p.at, true) }
+        }
+        .Seek { index } => if index < p.steps.len() { p.cue(index, false) }
+        .Reset => p.cue(0, p.playing)
+        .Diagram => ()
+    }
+}
+
+fn Player.cue(mut p: Player, index: u64, play: bool) {
+    p.at = index
+    p.last = .None
+    p.elapsed = 0
+    p.playing = play && index < p.steps.len()
+    p.done = false
+}
+
+fn Player.duration(p: Player) -> u64 {
+    let .Some(step) = p.steps.get_view(p.at) else { return 1 }
+    std.num.max(2800, step.narration.split_whitespace().len() * 345 + 500)
+}
+
+fn Player.fraction(p: Player) -> f32 {
+    if p.done { return 1.0 }
+    std.f32.min(if p.voice { 0.96 } else { 1.0 }, p.elapsed.to_f32() / p.duration().to_f32())
+}
+
+fn Player.advance(mut p: Player, now: u64, spoken: bool) {
+    if !p.playing { return }
+    if p.last is .Some(ms) && now > ms { p.elapsed += now - ms }
+    p.last = .Some(now)
+    if p.voice {
+        if !spoken { return }
+    } else if p.elapsed < p.duration() { return }
+    if p.at + 1 < p.steps.len() { p.cue(p.at + 1, true) }
+    else { p.playing = false; p.done = true }
+}
+
+fn stop_voice(move speech: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move speech {
+        .None => ()
+        .Some(n) => n.abort()
+    }
+}
+
+fn tick_voice(mut p: Player, move speech: Option<std.sys.IoChild>, now: u64) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    if !p.playing || !p.voice {
+        stop_voice(move speech)
+        p.advance(now, false)
+        return .None
+    }
+    match move speech {
+        .Some(n) => {
+            if p.last.is_none() { n.abort() }
+            else if p.elapsed > 120_000 {
+                n.abort()
+                p.voice_failed()
+                return .None
+            } else {
+                let status = n.try_wait() catch {
+                    std.sys.IoError { .. } => {
+                        n.abort()
+                        p.voice_failed()
+                        return .None
+                    }
+                }
+                if status.is_none() {
+                    p.advance(now, false)
+                    return .Some(move n)
+                }
+                let exit = n.close_exit() ?? std.sys.Exit.Unknown
+                if exit == .Code(0) { p.advance(now, true) }
+                else { p.voice_failed() }
+                return .None
+            }
+        }
+        .None => ()
+    }
+    let child = speak(p.steps[p.at].narration) catch {
+        std.sys.IoError { .. } => { p.voice_failed(); return .None }
+    }
+    p.advance(now, false)
+    .Some(move child)
+}
+
+fn Player.voice_failed(mut p: Player) {
+    p.voice = false
+    p.unavailable = true
+    p.cue(p.at, true)
+}
+
+priv fn speak(line: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/usr/bin/say")
+    std.sys.arg(mut cmd, "-r")
+    std.sys.arg(mut cmd, "175")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
+    let plain = line.replace("[", " ").replace("]", " ").replace("\n", " ")
+    child.write_all(plain) catch { e => {
+        child.abort()
+        fail e.clone()
+    } }
+    child.close_stdin()
+    move child
+}

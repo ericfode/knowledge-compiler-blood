@@ -1,0 +1,5 @@
+namespace compiler
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    kc.invoke()
+}

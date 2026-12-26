@@ -1,0 +1,130 @@
+namespace kc
+
+@derive(std.Json)
+pub struct Page {
+    pub id: str
+    pub title: str
+    pub aliases: str
+    pub tags: str
+    pub headings: str
+    pub body: str
+    pub links: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Entry {
+    priv path: str
+    priv mode: str
+    priv blob: str
+}
+
+@derive(std.Json)
+priv struct File {
+    priv entry: Entry
+    priv kind: str
+    priv lines: u64
+    priv facts: Facts
+}
+
+@derive(std.Json)
+priv struct Manifest {
+    priv revision: str
+    priv files: Vec<File>
+}
+
+priv struct Plan {
+    priv ordered: Vec<Entry>
+    priv previous: Map<str, File>
+    priv wanted: Vec<str>
+    priv deleted: u64
+}
+
+priv struct Invalid { priv reason: str }
+
+priv fn plan(tree: str, before: Manifest) -> Plan fails { Invalid } {
+    let previous = Map.new<str, File>()
+    for file in before.files { previous.insert(file.entry.path.clone(), file.clone()) }
+    let entries = Vec.new<Entry>()
+    let wanted = Vec.new<str>()
+    let paths = Set.new<str>()
+    let retained: u64 = 0
+    for row in tree.split("\0") {
+        if row.is_empty() { continue }
+        let parts = row.splitn("\t", 2)
+        if parts.len() != 2 { fail Invalid { reason: "Expected a NUL-delimited git ls-tree record" } }
+        let header = parts[0].split(" ")
+        let path = parts[1].clone()
+        if header.len() != 3 || !valid_hash(header[2]) || path.is_empty() || paths.contains(path) {
+            fail Invalid { reason: "Bad or duplicate git entry $path" }
+        }
+        let entry = Entry { path: path.clone(), mode: header[0].clone(), blob: header[2].clone() }
+        if !(ordinary(entry) || entry.mode == "120000" || entry.mode == "160000") {
+            fail Invalid { reason: "Unknown Git mode for $path" }
+        }
+        if previous.contains(path) { retained += 1 }
+        if ordinary(entry) && !unchanged(previous, entry) { wanted.push(entry.blob.clone()) }
+        paths.insert(move path)
+        entries.push(move entry)
+    }
+    if entries.is_empty() { fail Invalid { reason: "No tracked files" } }
+    let deleted = previous.len() - retained
+    Plan { ordered: move entries, previous: move previous, wanted: move wanted, deleted }
+}
+
+pub fn valid_hash(value: str) -> bool {
+    if value.len() != 40 && value.len() != 64 { return false }
+    for c in value.chars() {
+        if !(('a' <= c && c <= 'f') || ('0' <= c && c <= '9')) { return false }
+    }
+    true
+}
+
+priv fn ordinary(entry: Entry) -> bool { entry.mode == "100644" || entry.mode == "100755" }
+
+priv fn unchanged(previous: Map<str, File>, entry: Entry) -> bool {
+    let .Some(old) = previous.get_view(entry.path) else { return false }
+    old.entry.mode == entry.mode && old.entry.blob == entry.blob
+}
+
+priv fn collect(work: Plan, bytes: [u8], revision: str) -> Manifest fails { Invalid } {
+    let files = Vec.new<File>()
+    let at: u64 = 0
+    for entry in work.ordered {
+        if unchanged(work.previous, entry) {
+            if work.previous.get_view(entry.path) is .Some(file) { files.push(file.to_owned()) }
+        } else if ordinary(entry) {
+            let end = std.bytes.find_byte(bytes, at, bytes.len, 10)
+            if end == bytes.len { fail Invalid { reason: "Truncated git batch" } }
+            let header = std.text.from_utf8_slice(bytes[at..end]) ?? ""
+            let fields = header.split(" ")
+            if fields.len() != 3 || fields[0] != entry.blob || fields[1] != "blob" {
+                fail Invalid { reason: "Missing or wrong object for ${entry.path}" }
+            }
+            let size = std.num.parse_u64(fields[2]) ?? std.u64.MAX
+            at = end + 1
+            if size >= bytes.len - at || bytes[at + size] != 10 {
+                fail Invalid { reason: "Truncated blob for ${entry.path}" }
+            }
+            files.push(assess(entry, bytes[at..at + size]))
+            at += size + 1
+        } else {
+            files.push(metadata(entry, if entry.mode == "160000" { "gitlink" } else { "symlink" }))
+        }
+    }
+    if at != bytes.len { fail Invalid { reason: "Unexpected trailing Git objects" } }
+    Manifest { revision: revision.clone(), files: move files }
+}
+
+priv fn metadata(entry: Entry, kind: str) -> File {
+    File { entry: entry.clone(), kind: kind.clone(), lines: 0, facts: Facts { symbols: [], tests: [], imports: [] } }
+}
+
+priv fn assess(entry: Entry, bytes: [u8]) -> File {
+    if std.bytes.find_byte(bytes, 0, bytes.len, 0) < bytes.len { return metadata(entry, "binary") }
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => { return metadata(entry, "binary") } }
+    let path = entry.path
+    let kind = if path.ends_with(".ts") { "TypeScript" } else if path.ends_with(".blood") { "Blood" }
+        else if path.ends_with(".md") { "Markdown" } else if path.ends_with(".sql") { "SQL" }
+        else if path.ends_with(".sh") || entry.mode == "100755" { "script" } else { "text" }
+    File { entry: entry.clone(), kind, lines: text.lines().len(), facts: extract(entry.path, text) }
+}

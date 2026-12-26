@@ -1,0 +1,119 @@
+namespace reader
+
+fn flow(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
+    let p = s.player
+    if p.steps.is_empty() { return }
+    let w = std.f32.min(box.w - 58.0, 740.0)
+    let pad = (box.w - w) / 2.0
+    let count = p.steps.len()
+    let example = p.title == "Code relationships"
+    let sequence = if example { "CALL SITE" } else { "STEP" }
+    let room = std.num.clamp((std.f32.max(box.h, 410.0) - 340.0).to_u64() / 69, 3, std.num.max(count, 3))
+    let (first, end) = diagram_range(p.at, count, room)
+    v.scroll("flow", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), pad: ui.Insets.xy(pad, 24.0) }) { mut v =>
+        v.col("stage", ui.Box { w: .Fixed(w), h: .Hug, gap: 12.0 }) { mut v =>
+            let state = if p.done { "COMPLETE" } else if p.playing { "PLAYING" } else { "DIAGRAM" }
+            label(mut v, "head", "$state     /     $sequence ${p.at + 1} OF $count", 11.5, ui.FACE_SEMIBOLD, theme.accent_hover)
+            flow_text(mut v, "title", p.title, w, 25.0, ui.FACE_SEMIBOLD, theme.text_primary)
+            if example {
+                flow_text(mut v, "intro", "Each arrow links a caller to a name in the source. These examples are independent.", w, 14.0, ui.FACE_REGULAR, theme.text_muted)
+            }
+            transport(mut v, p, w, theme)
+            v.col("nodes", ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+                for i in first..end {
+                    if i > first {
+                        if example { v.spacer("gap$i", .Fill, .Fixed(7.0)) }
+                        else { connector(mut v, p, i, w, theme) }
+                    }
+                    node(mut v, p, i, w, theme)
+                }
+            }
+            let step = p.steps[p.at]
+            flow_text(mut v, "caption", step.narration, w, 17.0, ui.FACE_REGULAR, theme.text_primary)
+            let external = source_link(s.web, s.revision, step.target)
+            if external || s.positions.contains(step.target) {
+                let file = std.path.file_name(step.target) ?? "source"
+                let text = if external { "↗   $file" } else { "→   Open related page" }
+                flow_text(mut v, "evidence", text, w, 14.0, ui.FACE_MEDIUM, theme.info)
+                v.on_click(Msg.Follow(step.target.clone()))
+                v.describe(0u8, text)
+            } else if step.target.starts_with("repo:/") {
+                let file = std.path.file_name(step.target) ?? "source"
+                flow_text(mut v, "evidence", file, w, 14.0, ui.FACE_MEDIUM, theme.text_muted)
+            }
+            if p.unavailable { label(mut v, "error", "Voice unavailable. Continuing with captions.", 13.0, ui.FACE_MEDIUM, theme.warning) }
+        }
+    }
+}
+
+fn diagram_range(at: u64, count: u64, room: u64) -> (u64, u64) {
+    if count <= room { return (0, count) }
+    let start = if at > room / 2 { std.num.min(at - room / 2, count - room) } else { 0 }
+    (start, start + room)
+}
+
+priv fn transport(mut v: ui.View<Msg>, p: Player, w: f32, t: bm_theme.ThemeTokens) {
+    v.row("controls", ui.Box { w: .Fixed(w), h: .Fixed(36.0), gap: 4.0, align: .Center }) { mut v =>
+        let play = if p.done { "Replay" } else if p.playing { "Pause" } else { "Play" }
+        button(mut v, "play", play, .Fixed(76.0), true, t, .Playback(.Play))
+        button(mut v, "reset", "Restart", .Fixed(76.0), false, t, .Playback(.Reset))
+        button(mut v, "prev", "← Prev", .Fixed(76.0), false, t, .Playback(.Seek(if p.at == 0 { 0 } else { p.at - 1 })))
+        button(mut v, "next", "Next →", .Fixed(76.0), false, t, .Playback(.Seek(p.at + 1)))
+        v.space()
+        button(mut v, "voice", if p.voice { "Voice on" } else { "Voice off" }, .Fixed(94.0), p.voice, t, .Playback(.Voice))
+    }
+}
+
+priv fn node(mut v: ui.View<Msg>, p: Player, i: u64, w: f32, t: bm_theme.ThemeTokens) {
+    let active = i == p.at
+    let past = i < p.at || p.done
+    let phase = if p.playing { (p.elapsed % 1500).to_f32() / 1500.0 } else { 0.0 }
+    let pulse = (1.0 - (phase * 6.283185).cos()) * 0.5
+    let light = if past { t.success } else if active { t.accent.lerp(t.accent_hover, pulse) } else { t.text_muted }
+    let st = v.style(ui.Style {
+        bg: .Some(ink(if active { t.bg_elevated.lerp(light, 0.095) } else { t.bg_surface }))
+        hover_bg: .Some(ink(t.bg_elevated))
+        border_w: 1.0
+        border: .Some(ink(if active { light } else { t.border_subtle }))
+    })
+    let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+    let lines = wrap(mut v, p.steps[i].title, font, w - 100.0, 2)
+    let height: f32 = if lines.contains("\n") { 62.0 } else { 47.0 }
+    v.stack("node$i", ui.Box.fixed(w, height)) { mut v =>
+        v.rect("press", ui.Box { w: .Fill, h: .Fill, style: st })
+        v.on_click(Msg.Playback(.Seek(i)))
+        v.describe(0u8, p.steps[i].title)
+        v.row("content", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(17.0, 0.0) }) { mut v =>
+            if active {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, height - 3.0, w * p.fraction(), 3.0), fill: ink(light) })
+                let side = 7.0 + 3.0 * pulse
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w - 22.0 - side / 2.0, (height - side) / 2.0, side, side), radius: side / 2.0, fill: ink(light) })
+            }
+            label(mut v, "num", if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 13.0, ui.FACE_SEMIBOLD, light)
+            label(mut v, "name", lines, 15.0, ui.FACE_MEDIUM, if active { t.text_primary } else { t.text_secondary })
+        }
+    }
+}
+
+priv fn connector(mut v: ui.View<Msg>, p: Player, i: u64, w: f32, t: bm_theme.ThemeTokens) {
+    let center = w / 2.0
+    let c = if i <= p.at { t.success } else if i == p.at + 1 { t.accent_hover } else { t.border_strong }
+    v.row("line$i", ui.Box.fixed(w, 22.0)) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(center - 0.8, 0.0, 1.6, 16.0), fill: ink(c) })
+        for n in 0..6 {
+            let u = n.to_f32()
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(center - 6.0 + u, 12.0 + u, 12.0 - u * 2.0, 1.0), fill: ink(c) })
+        }
+        if p.playing && i == p.at + 1 {
+            let y = (p.elapsed % 1200).to_f32() / 1200.0 * 16.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(center - 3.0, y, 6.0, 6.0), radius: 3.0, fill: ink(t.text_primary) })
+        }
+    }
+}
+
+priv fn flow_text(mut v: ui.View<Msg>, key: str, text: str, w: f32, size: f32, face: u8, tint: bm_theme.Rgba) {
+    let font = ui.Font.sized(size, face)
+    let lines = wrap(mut v, text, font, w - 8.0, 0)
+    let st = v.style(ui.Style { color: .Some(ink(tint)), font })
+    v.text_box(key, lines, .Fixed(w), .Hug, st)
+}

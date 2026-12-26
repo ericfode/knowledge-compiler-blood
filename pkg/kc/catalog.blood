@@ -1,0 +1,292 @@
+namespace kc
+
+@derive(std.Json)
+priv struct Source {
+    priv path: str
+    priv first: u64
+    priv last: u64
+    priv blob: str
+}
+
+@derive(std.Json)
+priv struct Guide {
+    priv title: str
+    priv summary: str
+    priv body: str
+    priv sources: Vec<Source>
+    priv steps: Vec<Cue>
+}
+
+@derive(std.Json)
+priv struct Review {
+    priv guide: str
+    priv path: str
+    priv expected: str
+    priv actual: str
+}
+
+priv struct Catalog {
+    priv pages: Vec<Page>
+    priv diagrams: Map<str,Diagram>
+    priv sources: Map<str, Vec<Source>>
+    priv review: Vec<Review>
+    priv active: u64
+}
+
+pub fn valid_web(web: str) -> bool {
+    if web == "repo:" { return true }
+    let .Some(path) = web.strip_prefix("https://github.com/") else { return false }
+    let parts = path.split("/")
+    if parts.len() != 2 || !valid_name(parts[0]) || parts[1].is_empty() || parts[1] == "." || parts[1] == ".." { return false }
+    let repo = parts[1]
+    repo.skip_bytes(0, { c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' }) == repo.len()
+}
+
+priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -> Catalog fails { Invalid } {
+    if !valid_web(web) { fail Invalid { reason: "Expected a GitHub project URL or repo:" } }
+    let pages = Vec.new<Page>()
+    let diagrams = Map.new<str,Diagram>()
+    let summaries = Map.new<str,str>()
+    let revision = manifest.revision
+    let dirs = Map.new<str, Vec<u64>>()
+    let paths = Map.new<str, u64>()
+    for i in 0..manifest.files.len() {
+        let path = manifest.files[i].entry.path
+        let dir = std.path.parent(path) ?? ""
+        let at = dirs.ensure(dir.clone(), [])
+        let values = dirs.values_view_mut()
+        values[at].push(i)
+        paths.insert(path.clone(), i)
+    }
+    let owners = Map.new<str, str>()
+    let labels = Map.new<str, str>()
+    let clusters = Map.new<str, Vec<str>>()
+    let coverage = Map.new<str, Vec<Source>>()
+    let review = Vec.new<Review>()
+    let active: u64 = 0
+    for dir in dirs.keys_view() {
+        let group = component(dir)
+        let at = clusters.ensure(group.clone(), [])
+        let indices = dirs.get(dir) ?? []
+        let start: u64 = 0
+        while start < indices.len() {
+            let end = std.num.min(start + 32, indices.len())
+            let id = "wiki/sources/${slug(dir)}-${start / 32 + 1}.md"
+            let page = directory(id, dir, manifest, indices[start..end], web)
+            diagrams.insert(id.clone(), code_tour(manifest, indices[start..end], web))
+            labels.insert(id.clone(), page.title.clone())
+            let values = clusters.values_view_mut()
+            values[at].push(id.clone())
+            for i in start..end { owners.insert(manifest.files[indices[i]].entry.path.clone(), id.clone()) }
+            pages.push(move page)
+            start = end
+        }
+    }
+    dependencies(manifest, owners, labels, mut pages)
+    let home = blank("index.md", if web == "repo:" { "Repository" } else { std.path.file_name(web) ?? "Repository" }, "repository")
+    home.body.push("Source snapshot [${revision[0..10]}]($web/commit/$revision) · ${manifest.files.len()} tracked entries\n\n")
+    home.body.push("Choose a component to explore its directories. Line labels identify declarations and tests at the indexed revision. Test names describe intended behavior.\n\n")
+    let back = Map.new<str, Vec<str>>()
+    for group in clusters.keys_view() { labels.insert("wiki/entities/${slug(group)}.md", group.clone()) }
+    let first_guide = pages.len()
+    for name in guides.keys_view() {
+        let .Some(guide) = guides.get_cloned(name) else { continue }
+        let before = review.len()
+        for source in guide.sources {
+            let found = paths.lookup(source.path)
+            let actual = if found is .Some(i) { manifest.files[i].entry.blob.clone() } else { "missing" }
+            if !valid_hash(source.blob) || source.first == 0 || source.last < source.first {
+                fail Invalid { reason: "Invalid source range in $name" }
+            }
+            if actual != source.blob {
+                review.push(Review { guide: name.clone(), path: source.path.clone(), expected: source.blob.clone(), actual: move actual })
+            } else if found is .Some(i) {
+                if source.last > manifest.files[i].lines { fail Invalid { reason: "Citation outside ${source.path} in $name" } }
+            }
+        }
+        if review.len() != before { continue }
+        if guide.sources.is_empty() || guide.title.is_empty() || guide.body.is_empty() || !valid_name(name) {
+            fail Invalid { reason: "Invalid guide $name" }
+        }
+        active += 1
+        let id = "wiki/concepts/$name.md"
+        let page = blank(id, guide.title, "guide\n${name.split("-")[0]}")
+        page.body.push("${guide.summary}\n\n${guide.body}\n\n## Evidence\n\n")
+        for source in guide.sources {
+            let file = source.path
+            page.body.push("- [$file · ${source.first}–${source.last}]($web/blob/$revision/${url_path(file)}#L${source.first}-L${source.last})\n")
+            let group = component(std.path.parent(file) ?? "")
+            let hub = "wiki/entities/${slug(group)}.md"
+            if !page.links.contains(hub) {
+                let at = back.ensure(hub.clone(), [])
+                let values = back.values_view_mut()
+                values[at].push(id.clone())
+                page.links.push(hub.clone())
+            }
+            if owners.lookup(file) is .Some(owner) {
+                if !page.links.contains(owner) {
+                    let at = back.ensure(owner.clone(), [])
+                    let values = back.values_view_mut()
+                    values[at].push(id.clone())
+                    page.links.push(move owner)
+                }
+            }
+        }
+        labels.insert(id.clone(), guide.title.clone())
+        let order = Vec.new<str>()
+        for name in page.links { if name.starts_with("wiki/sources/") { order.push(name.clone()) } }
+        for name in page.links { if name.starts_with("wiki/entities/") { order.push(name.clone()) } }
+        page.links = move order
+        diagrams.insert(id.clone(), sequence(guide, revision, web)?)
+        summaries.insert(id.clone(), guide.summary.clone())
+        coverage.insert(id.clone(), guide.sources.clone())
+        pages.push(move page)
+    }
+    if !review.is_empty() {
+        home.body.push("**Evidence changed.** ${guides.len() - active} guides withheld. The review queue lists the files to check.\n\n")
+    }
+    if active > 0 { home.body.push("## Questions\n\n") }
+    for i in first_guide..pages.len() {
+        home.add(pages[i].id, pages[i].title)
+        pages[i].related(labels)
+    }
+    home.body.push("\n## Components\n\n")
+    for group in clusters.keys_view() {
+        let id = "wiki/entities/${slug(group)}.md"
+        let hub = blank(id, group, "component")
+        home.add(id, group)
+        let questions = back.get(id) ?? []
+        if !questions.is_empty() {
+            hub.body.push("## Questions\n\n")
+            for guide in questions { hub.add(guide, labels.get(guide) ?? guide.clone()) }
+            hub.body.push("\n")
+        }
+        hub.body.push("## Directory catalog\n\n")
+        for member in clusters.get(group) ?? [] {
+            hub.add(member, labels.get(member) ?? member.clone())
+            let at = back.ensure(member.clone(), [])
+            let values = back.values_view_mut()
+            values[at].push(id.clone())
+        }
+        hub.body.push("\n[All components](../../index.md)\n")
+        hub.links.push("index.md")
+        diagrams.insert(id.clone(), tour(hub, labels, summaries))
+        pages.push(move hub)
+    }
+    for i in 0..first_guide {
+        for link in back.get(pages[i].id) ?? [] {
+            if !pages[i].links.contains(link) { pages[i].links.push(link.clone()) }
+        }
+        pages[i].related(labels)
+    }
+    diagrams.insert(home.id.clone(), tour(home, labels, summaries))
+    pages.push(move home)
+    validate_diagrams(diagrams, pages, revision, web)?
+    Catalog { diagrams: move diagrams, pages: move pages, sources: move coverage, review: move review, active }
+}
+
+priv fn valid_name(name: str) -> bool {
+    !name.is_empty() && name.skip_bytes(0, { c => std.text.is_ascii_alnum(c) || c == '-' || c == '_' }) == name.len()
+}
+
+priv fn component(dir: str) -> str {
+    if dir.is_empty() || dir == "." { return "Repository root" }
+    let parts = dir.split("/")
+    if parts.len() >= 2 && (parts[0] == "pkg" || parts[0] == "packages" || parts[0] == "crates" || parts[0] == "libs") { return "${parts[0]}/${parts[1]}" }
+    parts[0].clone()
+}
+
+priv fn slug(dir: str) -> str {
+    if dir.is_empty() { return "root-" }
+    let s = ""
+    for c in std.bytes.of_str(dir) {
+        if std.text.is_ascii_alnum(c) || c == '-' { s.push_scalar(c.to_u32()) }
+        else if c == '/' { s.push("_") }
+        else { s.push("~"); s.push_scalar(std.enc.hex_digit_lower(c.to_u64() / 16).to_u32()); s.push_scalar(std.enc.hex_digit_lower(c.to_u64() % 16).to_u32()) }
+    }
+    s
+}
+
+priv fn url_path(path: str) -> str {
+    let out = ""
+    for c in std.bytes.of_str(path) {
+        if std.text.is_ascii_alnum(c) || c == '.' || c == '-' || c == '_' || c == '/' { out.push_scalar(c.to_u32()) }
+        else { out.push("%"); out.push_scalar(std.enc.hex_digit_upper(c.to_u64() / 16).to_u32()); out.push_scalar(std.enc.hex_digit_upper(c.to_u64() % 16).to_u32()) }
+    }
+    out
+}
+
+priv fn label(name: str) -> str {
+    name.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\r", " ").replace("<", "‹").replace(">", "›").replace("`", "'").replace("\\", "/")
+}
+
+priv fn blank(id: str, title: str, tags: str) -> Page {
+    Page { id: id.clone(), title: label(title), tags: tags.clone(), aliases: "", headings: "", links: [], body: "# ${label(title)}\n\n" }
+}
+
+priv fn directory(id: str, dir: str, manifest: Manifest, rows: [u64], web: str) -> Page {
+    let at = if dir.is_empty() || dir == "." { "Root files" } else { dir.clone() }
+    let first = std.path.file_name(manifest.files[rows[0]].entry.path) ?? ""
+    let title = if rows.len > 1 { "$at · $first …" } else { "$at · $first" }
+    let page = blank(id, title, "directory\n${component(dir)}")
+    let revision = manifest.revision
+    for index in rows {
+        let item = manifest.files[index]
+        let file = item.entry.path
+        let name = label(std.path.file_name(file) ?? file.clone())
+        let target = if item.kind == "gitlink" { "tree" } else { "blob" }
+        page.body.push("## [$name]($web/$target/$revision/${url_path(file)})\n\n")
+        page.headings.push("$name\n")
+        page.body.push("${item.kind} · ${item.lines} lines · `${item.entry.blob[0..10]}`\n\n")
+        if !item.facts.symbols.is_empty() { page.body.push("`${std.text.join(item.facts.symbols, "` · `")}`\n\n") }
+        call_examples(mut page.body, item, revision, web)
+        for t in item.facts.tests { page.body.push("- $t\n") }
+        if !item.facts.tests.is_empty() { page.body.push("\n") }
+    }
+    page
+}
+
+priv fn Page.add(mut page: Page, id: str, title: str) {
+    let target = if page.id == "index.md" { id.clone() } else { "../../$id" }
+    page.body.push("- [$title]($target)\n")
+    if !page.links.contains(id) { page.links.push(id.clone()) }
+}
+
+priv fn Page.related(mut page: Page, labels: Map<str, str>) {
+    if page.links.is_empty() { return }
+    page.body.push("\n## Related pages\n\n")
+    for id in page.links {
+        let name = labels.get(id) ?? id.clone()
+        page.body.push("- [$name](../../$id)\n")
+    }
+}
+
+priv fn dependencies(manifest: Manifest, owners: Map<str, str>, labels: Map<str, str>, mut pages: Vec<Page>) {
+    let by_name = Map.new<str, str>()
+    let indices = Map.new<str, u64>()
+    for i in 0..pages.len() { indices.insert(pages[i].id.clone(), i) }
+    for item in manifest.files {
+        for symbol in item.facts.symbols {
+            if !symbol.starts_with("namespace ") { continue }
+            let key = symbol.split(":")[0].strip_prefix("namespace ") ?? ""
+            let owner = owners.get(item.entry.path) ?? ""
+            if by_name.lookup(key) is .Some(known) {
+                if known != owner { by_name.insert(key.clone(), "") }
+            } else { by_name.insert(key.clone(), owner.clone()) }
+        }
+    }
+    for item in manifest.files {
+        let path = item.entry.path
+        let .Some(from) = owners.lookup(path) else { continue }
+        let .Some(i) = indices.lookup(from) else { continue }
+        for name in item.facts.imports {
+            if pages[i].links.len() >= 6 { break }
+            let target = if name.starts_with(".") {
+                owners.get(std.path.normalize(std.path.join(std.path.parent(path) ?? "", name))) ?? ""
+            } else if name.starts_with("@") && name.split("/").len() == 2 {
+                owners.get("packages/${name.split("/")[1]}/src/index.ts") ?? ""
+            } else if item.kind == "Blood" { by_name.get(name) ?? "" } else { "" }
+            if target != from && labels.contains(target) && !pages[i].links.contains(target) { pages[i].links.push(move target) }
+        }
+    }
+}

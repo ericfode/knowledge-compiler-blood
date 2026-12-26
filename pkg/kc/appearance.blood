@@ -1,0 +1,30 @@
+namespace kc
+
+priv fn graph_styles() -> str {
+    let dark = variables(bm_theme.theme_post_industrial())
+    let light = variables(bm_theme.theme_paper_light())
+    ":root{$dark}\n:root[data-theme=light]{$light}"
+}
+
+priv fn variables(t: bm_theme.ThemeTokens) -> str {
+    let css = "--bg:${css_color(t.bg_canvas)};--panel:${css_color(t.bg_surface)};--hover:${css_color(t.bg_elevated)};"
+    css.push("--fg:${css_color(t.text_primary)};--body:${css_color(t.text_secondary)};--muted:${css_color(t.text_muted)};--inverse:${css_color(t.text_inverse)};")
+    css.push("--line:${css_color(t.border_subtle)};--rule:${css_color(t.border_strong)};--focus:${css_color(t.focus_ring)};")
+    css.push("--accent:${css_color(t.accent)};--info:${css_color(t.info)};--success:${css_color(t.success)};--warning:${css_color(t.warning)};")
+    css.push("--tight:${t.space_sm.to_u32()}px;--space:${t.space_md.to_u32()}px;--pad:${t.space_lg.to_u32()}px;--radius:${t.radius_sm.to_u32()}px;")
+    css
+}
+
+priv fn css_color(c: bm_theme.Rgba) -> str {
+    let word = c.packed_rgba()
+    let result = "#"
+    for shift in [0u32, 8u32, 16u32, 24u32] {
+        let value = ((word >> shift) & 255u32).to_u64()
+        let digits = "0123456789abcdef"
+        let hi = value / 16
+        let lo = value % 16
+        result.push(digits[hi..hi + 1])
+        result.push(digits[lo..lo + 1])
+    }
+    result
+}

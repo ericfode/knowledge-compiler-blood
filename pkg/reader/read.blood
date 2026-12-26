@@ -1,0 +1,98 @@
+namespace reader
+
+fn reading(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
+    let page = s.pages[s.current]
+    let guide = Shelf.Guides.contains(page.id)
+    let kind = if guide { "GUIDE" } else if Shelf.Components.contains(page.id) { "COMPONENT" } else if Shelf.Sources.contains(page.id) { "SOURCE CATALOG" } else { "REPOSITORY INDEX" }
+    let tags = page.tags.lines()
+    let title = if tags.len() >= 2 { "$kind     /     ${std.text.upper(tags[1])}" } else { kind }
+    let w = std.f32.min(box.w - 76.0, 740.0)
+    let pad = (box.w - w) / 2.0
+    v.scroll("read-${page.id}", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), pad: ui.Insets.xy(pad, 42.0) }) { mut v =>
+        v.col("article", ui.Box { w: .Fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
+            label(mut v, "kind", title, 11.0, ui.FACE_SEMIBOLD, theme.accent_hover)
+            paragraph(mut v, "title", page.title, w, if guide { 31.0 } else { 26.0 }, ui.FACE_SEMIBOLD, theme.text_primary)
+            for i in 0..s.blocks.len() {
+                let block = s.blocks[i]
+                let key = "block$i"
+                match block.kind {
+                    .Section => {
+                        v.spacer("margin$i", .Fill, .Fixed(5.0))
+                        let rule = v.style(ui.Style { bg: .Some(ink(theme.border_subtle)) })
+                        v.rect("rule$i", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule })
+                        label(mut v, key, block.text, 17.0, ui.FACE_SEMIBOLD, theme.text_primary)
+                    }
+                    .Link => {
+                        if block.target is .Some(target) {
+                            let external = target.starts_with("https://")
+                            let arrow = if external { "↗" } else { "→" }
+                            let text = "$arrow   ${block.text}"
+                            let face = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+                            let lines = wrap(mut v, text, face, w - 12.0, 0)
+                            let st = v.style(ui.Style {
+                                font: face, color: .Some(ink(if external { theme.info } else { theme.accent_hover }))
+                                hover_bg: .Some(ink(theme.bg_elevated)), pressed_bg: .Some(ink(theme.border_subtle))
+                            })
+                            v.text_box(key, lines, .Fixed(w), .Hug, st)
+                            v.on_click(Msg.Follow(target.clone()))
+                            v.describe(0u8, text)
+                        }
+                    }
+                    .Meta => paragraph(mut v, key, block.text, w, 13.0, ui.FACE_REGULAR, theme.text_muted)
+                    .Paragraph => if i == 0 && guide {
+                        paragraph(mut v, key, block.text, w, 18.0, ui.FACE_MEDIUM, theme.text_primary)
+                    } else {
+                        paragraph(mut v, key, block.text, w, 16.0, ui.FACE_REGULAR, theme.text_secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn wrap(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32, limit: u64) -> str {
+    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
+    let lines: u64 = 1
+    let used: f32 = 0.0
+    let out = ""
+    for word in text.split_whitespace() {
+        let length = v.measure_text(word, font)
+        if used > 0.0 {
+            if used + space + length > width {
+                if lines == limit { out.push("…"); return out }
+                out.push("\n")
+                used = 0.0
+                lines += 1
+            } else {
+                out.push(" ")
+                used += space
+            }
+        }
+        if length <= width {
+            out.push(word)
+            used += length
+            continue
+        }
+        for ch in word.chars() {
+            let unit = ""
+            std.text.push_char(mut unit, ch)
+            let size = v.measure_text(unit, font)
+            if used + size > width {
+                if lines == limit { out.push("…"); return out }
+                out.push("\n")
+                used = 0.0
+                lines += 1
+            }
+            out.push(unit)
+            used += size
+        }
+    }
+    out
+}
+
+fn paragraph(mut v: ui.View<Msg>, key: str, text: str, w: f32, pt: f32, face: u8, tint: bm_theme.Rgba) {
+    let font = ui.Font.sized(pt, face)
+    let lines = wrap(mut v, text, font, w - 8.0, 0)
+    let st = v.style(ui.Style { color: .Some(ink(tint)), font })
+    v.text_box(key, lines, .Fixed(w), .Hug, st)
+}

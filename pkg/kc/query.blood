@@ -1,0 +1,281 @@
+namespace kc
+
+@derive(std.Json)
+pub struct Hit {
+    pub id: str
+    pub title: str
+    pub score: f64
+}
+
+pub fn documents(move pages: Vec<Page>) -> Vec<Page> {
+    let docs = Vec.new<Page>()
+    for page in move pages {
+        if page.id == "index.md" { continue }
+        let body = ""
+        let headings = ""
+        for line in page.body.lines_views() {
+            if line.starts_with("#") { headings.push("$line\n") }
+            else { body.push("$line\n") }
+        }
+        page.body = move body
+        page.headings = move headings
+        docs.push(move page)
+    }
+    docs
+}
+
+pub fn search(pages: Vec<Page>, query: str, limit: u64, expand: bool) -> Vec<Hit> {
+    let terms = query_terms(query, .All)
+    if pages.is_empty() || terms.is_empty() { return [] }
+    let scores = relevance(pages, terms)
+    let order = ranked(pages, scores)
+    if expand && !order.is_empty() {
+        spread(pages, order, mut scores)
+        order = ranked(pages, scores)
+    }
+    if limit > 0 && order.len() > limit { order.truncate(limit) }
+    [Hit { id: pages[i].id.clone(), title: pages[i].title.clone(), score: scores[i] } for i in order]
+}
+
+pub fn duplicate(pages: Vec<Page>, query: str) -> str {
+    let key = title_key(query)
+    let leaves = query_terms(query, .Leaves)
+    let full = query_terms(query, .All)
+    if key.is_empty() && full.is_empty() { return "unknown" }
+    let probable = false
+    for page in pages {
+        let stem = note_stem(page.id)
+        let names = page.aliases.lines()
+        names.push(page.title.clone())
+        names.push(stem)
+        for name in names {
+            if !key.is_empty() && title_key(name) == key { return "exists" }
+            let overlap = std.f64.max(jaccard(leaves, query_terms(name, .Leaves)), jaccard(full, query_terms(name, .All)))
+            if overlap >= 0.85 { return "exists" }
+            if overlap >= 0.45 { probable = true }
+        }
+        let combined = query_terms(std.text.join(names, " "), .Leaves)
+        let overlap = jaccard(leaves, combined)
+        if overlap >= 0.85 { return "exists" }
+        if overlap >= 0.45 { probable = true }
+        if !probable && !leaves.is_empty() {
+            tokenize(page.headings, .Leaves) { term => let _ = combined.insert(term.clone()) }
+            if shared_terms(leaves, combined).to_f64() / leaves.len().to_f64() >= 0.6 { probable = true }
+        }
+    }
+    if probable { "probable" } else { "unknown" }
+}
+
+@derive(Copy)
+priv enum Parts { All, Leaves, Exact }
+
+priv fn query_terms(text: str, parts: Parts) -> Set<str> {
+    let terms: Set<str> = Set.new()
+    tokenize(text, parts) { term => let _ = terms.insert(term.clone()) }
+    terms
+}
+
+priv fn title_key(text: str) -> str {
+    let key = ""
+    tokenize(text.strip_suffix(".md") ?? text.clone(), .Exact) { term =>
+        if !key.is_empty() { key.push(" ") }
+        key.push(term)
+    }
+    key
+}
+
+priv fn shared_terms(a: Set<str>, b: Set<str>) -> u64 {
+    let shared: u64 = 0
+    for word in a.items_view() {
+        if b.contains(word) { shared += 1 }
+    }
+    shared
+}
+
+priv fn jaccard(a: Set<str>, b: Set<str>) -> f64 {
+    let shared = shared_terms(a, b)
+    if shared == 0 { return 0.0 }
+    shared.to_f64() / (a.len() + b.len() - shared).to_f64()
+}
+
+priv fn note_stem(id: str) -> str {
+    let file = std.path.file_name(id) ?? id.clone()
+    file.strip_suffix(".md") ?? file
+}
+
+priv fn tokenize(text: str, parts: Parts, emit: str -> ()) {
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        let width: u64 = 1
+        let word = std.text.is_ascii_alnum(byte)
+        if byte >= 128 {
+            let decoded = std.text.decode_char(text, at)
+            width = decoded.len
+            word = std.text.is_alphanumeric(decoded.c)
+        }
+        if !word {
+            if at > start { identifier(text[start..at], parts, emit) }
+            start = at + width
+        }
+        at += width
+    }
+    if start < at { identifier(text[start..at], parts, emit) }
+}
+
+priv fn identifier(word: str, parts: Parts, emit: str -> ()) {
+    let lower = std.text.lower(word)
+    if stop_operator(lower) { return }
+    if parts is .Exact { emit(lower); return }
+    if parts is .All && valid_word(lower) { emit(lower) }
+    let start: u64 = 0
+    for i in 1..word.len() {
+        if !std.text.is_ascii_upper(word.byte(i)) { continue }
+        let prev = word.byte(i - 1)
+        if std.text.is_ascii_lower(prev) || std.text.is_ascii_digit(prev) || (std.text.is_ascii_upper(prev) && i + 1 < word.len() && std.text.is_ascii_lower(word.byte(i + 1))) {
+            let part = std.text.lower(word[start..i])
+            if valid_word(part) { emit(part) }
+            start = i
+        }
+    }
+    if start > 0 {
+        let last = std.text.lower(word[start..word.len()])
+        if valid_word(last) { emit(last) }
+    } else if parts is .Leaves && valid_word(lower) {
+        emit(lower)
+    }
+}
+
+priv fn valid_word(word: str) -> bool {
+    (word.len() > 1 || std.text.is_ascii_digit(word.byte(0))) && !stop_operator(word)
+}
+
+priv fn stop_operator(word: str) -> bool {
+    word == "and" || word == "or" || word == "not" || word == "near"
+}
+
+priv struct Frequencies {
+    priv length: u64 = 0
+    priv by_term: Map<u64, [u64; 5]>
+}
+
+priv fn relevance(pages: Vec<Page>, terms: Set<str>) -> Vec<f64> {
+    let positions: Map<str, u64> = Map.new()
+    let document_count: Vec<u64> = []
+    for term in terms.items_view() {
+        positions.insert(term.clone(), document_count.len())
+        document_count.push(0)
+    }
+    let docs: Vec<Frequencies> = []
+    let length: u64 = 0
+    for page in pages {
+        let doc = frequencies(page, positions)
+        for i in doc.by_term.keys_view() { document_count[i] += 1 }
+        length += doc.length
+        docs.push(doc)
+    }
+    let n = pages.len().to_f64()
+    let mean = length.to_f64() / n
+    let idf = [std.f64.ln(1.0 + (n - count.to_f64() + 0.5) / (count.to_f64() + 0.5)) for count in document_count]
+    [rounded(bm25(docs[i], mean, idf) * path_weight(pages[i].id)) for i in 0..docs.len()]
+}
+
+priv fn frequencies(page: Page, positions: Map<str, u64>) -> Frequencies {
+    let doc = Frequencies { by_term: Map.new() }
+    let stem = note_stem(page.id)
+    count_field(mut doc, page.title, 0, positions)
+    if !std.text.eq_fold(stem, page.title) { count_field(mut doc, stem, 0, positions) }
+    count_field(mut doc, page.aliases, 1, positions)
+    count_field(mut doc, page.tags, 2, positions)
+    count_field(mut doc, page.headings, 3, positions)
+    count_field(mut doc, page.body, 4, positions)
+    if doc.length == 0 { doc.length = 1 }
+    doc
+}
+
+priv fn count_field(mut doc: Frequencies, text: str, field: u64, positions: Map<str, u64>) {
+    tokenize(text, .All) { word =>
+        doc.length += 1
+        if positions.lookup_str(word) is .Some(i) {
+            let at = doc.by_term.ensure(i, [0; 5])
+            doc.by_term.with_value_mut(at) { counts => counts[field] += 1 }
+        }
+    }
+}
+
+priv const FIELD_WEIGHTS: [f64; 5] = [3.0, 2.5, 2.0, 1.5, 1.0]
+
+priv fn bm25(doc: Frequencies, mean: f64, idf: Vec<f64>) -> f64 {
+    let factor = 1.5 * (0.25 + 0.75 * (doc.length.to_f64() / mean))
+    let result = 0.0
+    doc.by_term.for_each { i, counts =>
+        let sum = 0.0
+        for field in 0..5 {
+            let tf = counts[field].to_f64()
+            sum += FIELD_WEIGHTS[field] * (tf * 2.5 / (tf + factor))
+        }
+        result += idf[i] * sum
+    }
+    result
+}
+
+priv fn path_weight(id: str) -> f64 {
+    let weight = 1.0
+    if id.starts_with("wiki/concepts/") || id.starts_with("wiki/patterns/") || id.starts_with("concepts/") || id.starts_with("patterns/") { weight *= 1.2 }
+    if id.starts_with("archive/") || id.contains("/archive/") { weight *= 0.4 }
+    if id.starts_with("raw/") { weight *= 0.7 }
+    weight
+}
+
+priv fn rounded(score: f64) -> f64 {
+    std.f64.round_ties_even(score * 10000.0) / 10000.0
+}
+
+priv fn ranked(pages: Vec<Page>, scores: Vec<f64>) -> Vec<u64> {
+    let order = [i for i in 0..scores.len() if scores[i] > 0.0]
+    order.sort_by { a, b =>
+        if scores[a] > scores[b] { .Less }
+        else if scores[a] < scores[b] { .Greater }
+        else { std.text.cmp(pages[a].id, pages[b].id) }
+    }
+    order
+}
+
+priv fn spread(pages: Vec<Page>, ranked_ids: Vec<u64>, mut scores: Vec<f64>) {
+    let lookup: Map<str, u64> = Map.new()
+    let neighbors: Vec<Vec<u64>> = []
+    for i in 0..pages.len() {
+        if !is_anchor(pages[i].id) { lookup.insert(pages[i].id.clone(), i) }
+        neighbors.push([])
+    }
+    for i in 0..pages.len() {
+        if !lookup.contains(pages[i].id) { continue }
+        for link in pages[i].links {
+            let .Some(j) = lookup.lookup(link) else { continue }
+            if i != j {
+                neighbors[i].push(j)
+                neighbors[j].push(i)
+            }
+        }
+    }
+    let strongest: Vec<f64> = [0.0 for _ in pages]
+    let total: Vec<f64> = [0.0 for _ in pages]
+    for rank in 0..std.num.min(ranked_ids.len(), 3) {
+        let seed = ranked_ids[rank]
+        let weight = 0.10 * scores[seed] / (1.0 + 0.35 * rank.to_f64())
+        for j in neighbors[seed] {
+            let boost = weight / std.f64.log2(2.5 + neighbors[j].len().to_f64())
+            total[j] += boost
+            if boost > strongest[j] { strongest[j] = boost }
+        }
+    }
+    for i in 0..scores.len() {
+        scores[i] = rounded(scores[i] + strongest[i] + 0.15 * (total[i] - strongest[i]))
+    }
+}
+
+priv fn is_anchor(id: str) -> bool {
+    let stem = std.text.lower(note_stem(id))
+    stem == "index" || stem == "log" || stem == "purpose" || stem == "gemini" || stem == "agents" || stem == "claude" || stem == "readme"
+}

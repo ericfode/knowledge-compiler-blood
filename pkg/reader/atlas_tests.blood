@@ -1,0 +1,148 @@
+namespace reader
+
+test "linked view centers the current page and includes links in both directions" {
+    let s = fixture()
+    let size = ui.Size { w: 800.0, h: 600.0 }
+    s.update(.Graph(.Toggle))
+    let all = s.map.project(s.network, s.current, size)
+    assert all.shown == [0, 1, 2, 3] && all.links.len() == 1
+    s.update(.Graph(.Scope(true)))
+    let alone = s.map.project(s.network, s.current, size)
+    assert alone.shown == [1] && alone.links.is_empty()
+    assert alone.pick([], 400.0, 300.0) == .Some(1)
+    assert alone.pick([], 0.0, 0.0).is_none()
+    s.update(.Input("Orders"))
+    assert s.map.visible
+    s.update(.Pick(2))
+    let pages = s.map.project(s.network, s.current, size)
+    assert pages.shown == [2, 0] && pages.links.len() == 1
+    assert pages.pick([], 400.0, 300.0) == .Some(2)
+    assert short_source("packages/app/src · exports.ts …") == "src · exports.ts …"
+    assert short_source("App") == "App"
+}
+
+test "graph selection respects history and does not reset a zoomed repository" {
+    let s = fixture()
+    s.update(.Graph(.Toggle))
+    s.update(.Graph(.Zoom { scale: 2.0, x: -60.0, y: 20.0 }))
+    assert s.map.dx == 60.0 && s.map.dy == -20.0
+    s.update(.Graph(.Press { x: 80.0, y: 90.0, at: .Some(0), open: false }))
+    s.update(.Graph(.Release { x: 81.0, y: 90.0 }))
+    assert s.current == 0 && s.map.visible && s.map.zoom == 2.0
+    s.update(.Back)
+    assert s.current == 1 && s.map.visible && s.map.zoom == 1.0
+    s.update(.Graph(.Press { x: 80.0, y: 90.0, at: .Some(2), open: false }))
+    s.update(.Graph(.Release { x: 80.0, y: 90.0 }))
+    s.update(.Graph(.Press { x: 80.0, y: 90.0, at: .Some(2), open: true }))
+    s.update(.Graph(.Release { x: 80.0, y: 90.0 }))
+    assert s.current == 2 && !s.map.visible
+    assert s.blocks[0].text == "Reconcile receipts."
+}
+
+test "graph drag never selects a page and cancellation clears hover and capture" {
+    let s = fixture()
+    s.update(.Graph(.Toggle))
+    s.update(.Graph(.Move { x: 60.0, y: 30.0, at: .Some(2) }))
+    assert s.map.hover == .Some(2)
+    s.update(.Graph(.Press { x: 60.0, y: 30.0, at: .Some(2), open: false }))
+    s.update(.Graph(.Move { x: 120.0, y: 20.0, at: .None }))
+    assert s.map.dx == 60.0 && s.map.dy == -10.0
+    s.update(.Graph(.Release { x: 60.0, y: 30.0 }))
+    assert s.current == 1 && s.history.is_empty()
+    s.update(.Graph(.Depth))
+    let initial = s.map.yaw
+    s.update(.Graph(.Press { x: 60.0, y: 30.0, at: .Some(2), open: true }))
+    s.update(.Graph(.Move { x: 120.0, y: 20.0, at: .None }))
+    assert s.map.yaw > initial && s.map.dx == 0.0
+    s.update(.Graph(.Cancel))
+    s.update(.Graph(.Release { x: 120.0, y: 20.0 }))
+    assert s.current == 1 && s.map.visible && s.map.hover.is_none() && s.map.drag.is_none()
+    s.update(.Graph(.Fit))
+    assert s.map.yaw == initial && s.map.dy == 0.0
+}
+
+test "graph and narrated diagrams and Codex never run at the same time" {
+    let s = cue_book()
+    s.update(.Playback(.Play))
+    s.update(.Graph(.Toggle))
+    assert s.map.visible && !s.player.playing && s.player.steps.is_empty()
+    s.update(.Ask(.Toggle))
+    assert !s.map.visible && s.ask.visible
+    s.update(.Ask(.Draft("Explain")))
+    s.update(.Ask(.Send))
+    assert s.ask.pending()
+    s.update(.Graph(.Toggle))
+    assert s.map.visible && !s.ask.pending() && !s.ask.visible
+    s.update(.Playback(.Diagram))
+    assert !s.map.visible && !s.player.steps.is_empty()
+}
+
+priv fn graph_apply(mut s: Library, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.update(move m)
+    cmds
+}
+
+test "native graph receives clicks at the panel offset and zoom at the pointer" {
+    let text = ui.OutlineText {}
+    let host = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(512, 860.0, 560.0)
+    scene.prefer(.Instant)
+    let s = fixture()
+    s.update(.Graph(.Toggle))
+    let _ = scene.step_with(s, mut host, text, draw)
+    let box = Layout.solve(860.0, 560.0).page
+    let x = box.x + box.w * 0.5
+    let y = box.y + 54.0 + (box.h - 158.0) * 0.5
+    scene.input_with(mut s, .Move { x, y }, draw, graph_apply)
+    assert s.map.hover == .Some(3)
+    scene.input_with(mut s, .Down { x, y }, draw, graph_apply)
+    scene.input_with(mut s, .Up { x, y }, draw, graph_apply)
+    assert s.current == 3 && s.map.visible
+    let _ = scene.step_with(s, mut host, text, draw)
+    scene.input_with(mut s, .Wheel { x: x + 20.0, y, dy: -50.0 }, draw, graph_apply)
+    assert s.map.zoom == 1.25 && (s.map.dx + 5.0).abs() < 0.1
+}
+
+test "a double click opens the original neighbor after Linked swaps two nodes" {
+    let s = fixture()
+    s.update(.Pick(0))
+    s.update(.Graph(.Toggle))
+    s.update(.Graph(.Scope(true)))
+    let size = ui.Size { w: 860.0, h: 400.0 }
+    let b = s.map.project(s.network, s.current, size).dots[2]
+    for repeat in [false, true] {
+        let p = s.map.project(s.network, s.current, size)
+        let hit = p.pick([], b.x, b.y)
+        if repeat { assert hit == .Some(0) } else { assert hit == .Some(2) }
+        s.update(.Graph(.Press { x: b.x, y: b.y, at: hit, open: repeat }))
+        s.update(.Graph(.Release { x: b.x, y: b.y }))
+        assert s.current == 2
+    }
+    assert !s.map.visible
+    s.update(.Graph(.Toggle))
+    for repeat in [false, true] {
+        s.update(.Graph(.Press { x: 1.0, y: 1.0, at: .None, open: repeat }))
+        s.update(.Graph(.Release { x: 1.0, y: 1.0 }))
+    }
+    assert s.map.visible && s.current == 2
+}
+
+test "hovering the top edge of a caption keeps it clickable" {
+    let s = fixture()
+    s.update(.Graph(.Toggle))
+    let host = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(512, 1240.0, 836.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let box = Layout.solve(1240.0, 836.0).page
+    let p = s.map.project(s.network, s.current, ui.Size { w: box.w, h: box.h - 158.0 })
+    let d = p.dots[3]
+    let x = box.x + d.x
+    let y = box.y + 54.0 + d.y + d.radius + 5.0
+    scene.input_with(mut s, .Move { x, y }, draw, graph_apply)
+    assert s.map.hover == .Some(3)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Down { x, y }, draw, graph_apply)
+    scene.input_with(mut s, .Up { x, y }, draw, graph_apply)
+    assert s.current == 3
+}

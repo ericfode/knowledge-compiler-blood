@@ -1,0 +1,138 @@
+namespace kc
+
+pub fn graph(pages: Vec<Page>, template: str, revision: str) -> str {
+    render_graph(pages, template, revision, Map.new(), "repo:")
+}
+
+priv fn render_graph(pages: Vec<Page>, template: str, revision: str, diagrams: Map<str,Diagram>, web: str) -> str {
+    let data = Graph.from_pages(pages, revision, web)
+    data.diagrams = diagrams.clone()
+    let payload = std.json.encode(data)
+    let safe = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+        .replace("\u{2028}", r"\u2028").replace("\u{2029}", r"\u2029")
+    template.replace("__BLOODMAGIC_STYLES__", graph_styles()).replace("__GRAPH_JSON_PAYLOAD__", safe)
+}
+
+@derive(std.Json)
+priv struct Graph {
+    priv revision: str,
+    priv web: str,
+    priv diagrams: Map<str,Diagram>,
+    priv nodes: Vec<Graph.Node>,
+    priv edges: Vec<Graph.Edge>
+}
+
+@derive(std.Json)
+priv struct Graph.Node {
+    priv id: str,
+    priv label: str,
+    priv group: str,
+    priv tags: Vec<str>,
+    priv aliases: Vec<str>,
+    priv markdown: str,
+    priv pagerank: f64,
+    priv x: f64,
+    priv y: f64,
+    priv z: f64
+}
+
+@derive(std.Json)
+priv struct Graph.Edge {
+    priv source: str,
+    priv target: str
+}
+
+priv fn Graph.from_pages(pages: Vec<Page>, revision: str, web: str) -> Graph {
+    let indices: Map<str, u64> = Map.new()
+    for i in 0..pages.len() { indices.insert(pages[i].id.clone(), i) }
+    let adjacency: Vec<Vec<u64>> = []
+    let edges: Vec<Graph.Edge> = []
+    for page in pages {
+        let targets: Vec<u64> = []
+        let seen: Set<u64> = Set.new()
+        for link in page.links {
+            let .Some(index) = indices.lookup(link) else { continue }
+            if link == page.id || !seen.insert(index) { continue }
+            targets.push(index)
+            edges.push(Graph.Edge { source: page.id.clone(), target: link.clone() })
+        }
+        adjacency.push(move targets)
+    }
+    let ranks = Graph.pagerank(adjacency)
+    let nodes: Vec<Graph.Node> = []
+    for i in 0..pages.len() {
+        let page = pages[i]
+        let group = Graph.category(page.id)
+        let (x, y, z) = Graph.position(page.id, group, i, pages.len())
+        nodes.push(Graph.Node {
+            id: page.id.clone(), label: page.title.clone(), group,
+            tags: page.tags.lines(), aliases: page.aliases.lines(), markdown: page.body.clone(),
+            pagerank: ranks[i], x, y, z
+        })
+    }
+    Graph { web: web.clone(), revision: revision.clone(), diagrams: Map.new(), nodes, edges }
+}
+
+priv fn Graph.category(path: str) -> str {
+    if path == "index.md" || path.ends_with("/index.md") || !path.starts_with("wiki/") { return "anchor" }
+    if path.starts_with("wiki/entities/") { return "entity" }
+    if path.starts_with("wiki/sources/") { return "source" }
+    if path.starts_with("wiki/synthesis/") { return "synthesis" }
+    if path.starts_with("wiki/patterns/") { return "pattern" }
+    "concept"
+}
+
+priv fn Graph.pagerank(adjacent: Vec<Vec<u64>>) -> Vec<f64> {
+    if adjacent.is_empty() { return [] }
+    let count = adjacent.len().to_f64()
+    let damping: f64 = 0.85
+    let rank = Vec.filled(adjacent.len(), 1.0 / count)
+    let incoming = Vec.filled<f64>(adjacent.len(), 0.0)
+    for _ in 0..24 {
+        let dangling: f64 = 0.0
+        for i in 0..adjacent.len() {
+            let links = adjacent[i]
+            if links.is_empty() {
+                dangling += rank[i]
+            } else {
+                let share = rank[i] / links.len().to_f64()
+                for target in links { incoming[target] += share }
+            }
+        }
+        let base = (1.0 - damping) / count + damping * (dangling / count)
+        for i in 0..rank.len() {
+            rank[i] = base + damping * incoming[i]
+            incoming[i] = 0.0
+        }
+    }
+    let lo = rank[0]
+    let hi = rank[0]
+    for value in rank {
+        lo = lo.min(value)
+        hi = hi.max(value)
+    }
+    let span = (hi - lo).max(0.000000001)
+    for value in mut rank { value = ((value - lo) / span * 10_000.0).round() / 10_000.0 }
+    rank
+}
+
+priv fn Graph.position(path: str, group: str, index: u64, total: u64) -> (f64, f64, f64) requires index < total {
+    let (cx, cy, cz): (f64, f64, f64) = match group {
+        "entity" => (-220.0, -90.0, 60.0),
+        "concept" => (210.0, -80.0, -50.0),
+        "pattern" => (190.0, 180.0, 80.0),
+        "synthesis" => (-190.0, 170.0, -70.0),
+        "source" => (0.0, 240.0, 110.0),
+        _ => (0.0, 0.0, 0.0)
+    }
+    let digest = std.crypto.sha256(std.bytes.of_str(path))
+    let a = std.bytes.load_u32_be(digest[0..32], 0).to_f64() / 4294967295.0
+    let b = std.bytes.load_u32_be(digest[0..32], 4).to_f64() / 4294967295.0
+    let c = std.bytes.load_u32_be(digest[0..32], 8).to_f64() / 4294967295.0
+    let angle = index.to_f64() * (std.f64.PI * (3.0 - std.f64.sqrt(5.0))) + a * 6.2831853
+    let radius = 60.0 + 180.0 * ((index + 1).to_f64() / total.to_f64()).sqrt() * (0.5 + b * 0.5)
+    let x = cx + angle.cos() * radius
+    let y = cy + angle.sin() * radius
+    let z = cz + (c - 0.5) * 260.0
+    ((x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0, (z * 100.0).round() / 100.0)
+}

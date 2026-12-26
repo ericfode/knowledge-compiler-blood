@@ -1,0 +1,60 @@
+namespace reader
+
+test "repository titles, snapshot counts and root links survive rendering" {
+    let body = "# Example\n\nSource snapshot [ab12]($SAMPLE_WEB/commit/$SAMPLE_REV) · 12 tracked entries\n**Evidence changed.**\n## Questions\n- [Who can edit?](wiki/concepts/users.md)"
+    let blocks = sample_article("index.md", body)
+    assert blocks.len() == 4
+    assert blocks[0].text == "Source snapshot ab12 · 12 tracked entries"
+    assert blocks[0].kind == .Meta
+    assert blocks[1].text == "Evidence changed."
+    assert blocks[2].kind == .Section
+    assert blocks[3].target == .Some("wiki/concepts/users.md")
+}
+
+test "guides preserve source lines and resolve related component links" {
+    let url = "$SAMPLE_WEB/blob/$SAMPLE_REV/test.ts#L1-L3"
+    let blocks = sample_article("wiki/concepts/users.md", "Read `rolesOf`.\n## Evidence\n- [test.ts · 1–3]($url)\n- [Access](../../wiki/entities/access.md)")
+    assert blocks[0].kind == .Paragraph
+    assert blocks[0].text == "Read rolesOf."
+    assert blocks[2].text == "test.ts · 1–3"
+    assert blocks[2].target == .Some(url)
+    assert blocks[3].target == .Some("wiki/entities/access.md")
+}
+
+test "catalog file headings open source and component links return home" {
+    let blocks = sample_article("wiki/sources/core.md", "## [x.ts]($SAMPLE_WEB/blob/$SAMPLE_REV/x.ts)\nTypeScript · 8 lines · `acf`\n`x:L4` · `y:L8`\n- reads files:L7")
+    assert blocks[0].kind == .Link
+    assert blocks[0].text == "x.ts"
+    assert blocks[1].kind == .Meta
+    assert blocks[2].text == "x:L4 · y:L8"
+    assert blocks[3].text == "reads files:L7"
+    assert sample_article("wiki/entities/core.md", "[All components](../../index.md)")[0].target == .Some("index.md")
+}
+
+test "unsupported and malformed links stay inert" {
+    let lines = "[A](https://example.org/wiki/x.md)\n[B](../../../outside.md)\n[C](file:///private/etc/passwd)\n[D]($SAMPLE_WEB/blob/"
+    let blocks = sample_article("wiki/concepts/users.md", lines)
+    assert blocks.len() == 4
+    for block in blocks { assert block.target.is_none() }
+}
+
+priv fn sample_article(id: str, body: str) -> Vec<Block> {
+    article(id, body, SAMPLE_WEB, SAMPLE_REV)
+}
+
+test "links pin the origin, revision and path in both diagram and article views" {
+    let blob = "$SAMPLE_WEB/blob/$SAMPLE_REV"
+    assert source_link(SAMPLE_WEB, SAMPLE_REV, "$blob/lib/hello%20there.ts#L1-L3")
+    assert source_link(SAMPLE_WEB, SAMPLE_REV, "$SAMPLE_WEB/tree/$SAMPLE_REV/vendor/lib")
+    for bad in [
+        "$blob/", "$blob/../x", "$blob/lib/./x", "$blob/foo/%2E%2e/x", "$blob/%2F../x", "$blob/..%5Cx",
+        "$blob/..\\x", "$blob/t\ns", "$blob/foo?raw", "$SAMPLE_WEB/blob/main/test.ts",
+        "$SAMPLE_WEB/commit/$SAMPLE_REV", "https://github.com/example/another/blob/$SAMPLE_REV/test.ts"
+    ] {
+        assert !source_link(SAMPLE_WEB, SAMPLE_REV, bad)
+    }
+    let local = article("wiki/sources/core.md", "## [x.ts](repo:/blob/$SAMPLE_REV/x.ts)\n- [Home](../../index.md)", "repo:", SAMPLE_REV)
+    assert local[0].text == "x.ts" && local[0].target.is_none()
+    assert local[1].target == .Some("index.md")
+    assert !source_link("repo:", SAMPLE_REV, "$blob/file.ts")
+}

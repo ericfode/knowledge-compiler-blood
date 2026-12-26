@@ -1,0 +1,76 @@
+namespace reader
+
+test "a draft is inert until sent and reopening does not send again" {
+    let q = Question {}
+    q.update(.Toggle)
+    q.update(.Draft("What changes?"))
+    assert !q.pending()
+    q.update(.Send)
+    assert q.phase == .Queued
+    q.update(.Cancel)
+    assert q.phase == .Editing
+    assert q.prompt == "What changes?"
+    q.update(.Toggle)
+    q.update(.Send)
+    assert !q.pending()
+}
+
+test "space-only and oversize questions stay local" {
+    let q = Question { visible: true }
+    q.update(.Draft("   "))
+    q.update(.Send)
+    assert q.phase == .Error
+    let long = ""
+    for _ in 0..2049 { long.push("x") }
+    q.update(.Draft(move long))
+    q.update(.Send)
+    assert q.phase == .Error
+}
+
+test "switching to another page cancels a pending question" {
+    let s = fixture()
+    s.update(.Ask(.Toggle))
+    s.update(.Ask(.Draft("Explain")))
+    s.update(.Ask(.Send))
+    assert s.ask.pending()
+    s.update(.Pick(2))
+    assert !s.ask.pending()
+    assert !s.ask.visible
+    assert s.ask.prompt.is_empty()
+}
+
+test "a nonzero exit only shows the helper diagnostic" {
+    let q = Question {}
+    q.finish(std.sys.Output { status: .Code(2), stdout: "partial", stderr: "Revision changed" })
+    assert q.phase == .Error
+    assert q.response == "Revision changed"
+}
+
+test "a harmless echo helper receives the question only through stdin" {
+    provide { std.sys.Host } {
+        let q = Question { visible: true, prompt: "A question with & and spaces" }
+        q.update(.Send)
+        let ctx = AskContext { helper: "/bin/cat", folder: "/dev/null" }
+        loop (job: Option<std.sys.IoChild> = .None, i: u64 = 0) {
+            let next = tick_ask(mut q, move job, ctx, "/dev/null", "/dev/null")
+            if !q.pending() || i > 10_000 {
+                stop_ask(move next)
+                break
+            }
+            continue(move next, i + 1)
+        }
+        assert q.phase == .Answer
+        assert q.response == q.prompt
+    }
+}
+
+test "cancelling an owned child closes and reaps it" {
+    provide { std.sys.Host } {
+        let child = std.sys.spawn_io(std.sys.command("/bin/cat"), std.sys.SpawnOptions.piped())?
+        let pid = child.pid()
+        assert pid > 0
+        stop_ask(.Some(move child))
+        let gone = try { std.sys.Process.kill(pid.to_u64(), 0)?; false } catch { std.os.Errno { .. } => true }
+        assert gone
+    }
+}

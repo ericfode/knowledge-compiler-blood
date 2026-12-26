@@ -1,0 +1,44 @@
+namespace kc
+
+test "a public Blood declaration retains its source line and type reference" {
+    let found = extract("app.blood", "namespace miner\n\npub fn fly(trip: trip_call.Trip) -> trip_call.Said {}\n")
+    assert found.symbols == ["namespace miner:L1", "fly:L3"]
+    assert found.imports == ["trip_call"]
+}
+
+test "Blood tests keep titles and private functions stay private" {
+    let source = "namespace plan\npriv fn book() { let name = \"unrelated.Type\" }\npub layer Jobs.Today: Jobs {}\ntest \"expired entries are removed\" {}"
+    let found = extract("plan_tests.blood", source)
+    assert found.symbols == ["namespace plan:L1", "Jobs.Today:L3"]
+    assert found.tests == ["expired entries are removed:L4"]
+    assert found.imports.is_empty()
+}
+
+test "type exports and module paths survive multiline imports and reexports" {
+    let source = "import {\n  Revenue\n} from '@example/books'\nexport { balance } from \"./books.ts\"\nexport type Account = str\nexport async function close() {}\nimport './books.ts'"
+    let found = extract("api.ts", source)
+    assert found.imports == ["@example/books", "./books.ts"]
+    assert found.symbols == ["Account:L5", "close:L6"]
+}
+
+test "test modifiers keep only the title and never the fixture values" {
+    let source = "test.skipIf(!ready)(\"compares the live book\", fn)\ntest.each(['sample'])('per item %s', fn)\n it(\"the cost is ⅓\", fn)\ntest(\"Bearer abc\", fn)\n"
+    assert extract("checks.test.ts", source).tests == ["compares the live book:L1", "per item %s:L2", "the cost is ⅓:L3"]
+}
+
+test "the index includes headings outside code blocks with safe delimiters" {
+    let source = "# A [heading]\n~~~\n# example\n~~~\n## Evidence\n# key=https://example.com/"
+    assert extract("AGENTS.md", source).symbols == ["A  heading:L1", "Evidence:L5"]
+}
+
+test "schema and script entry points use their defining lines" {
+    assert extract("ddl.sql", "CREATE TABLE IF NOT EXISTS item (\n\ncreate unique index roster on item(id);").symbols == ["item:L1", "roster:L3"]
+    assert extract("start.sh", "entry() {\n}\nfunction stop {").symbols == ["entry:L1", "stop:L3"]
+    assert extract("compare.py", "class Plan:\n    async def read(self):").symbols == ["Plan:L1", "read:L2"]
+    assert extract("data.json", "export const Fixture = 1").symbols.is_empty()
+}
+
+test "cases on separate lines retain the call site and ignore the data" {
+    let source = "test.each([\n['hidden'],\n])(\n\"the ask-only price\", fn)\ntest.skipIf(!up)(\n\"book is closed\", fn)"
+    assert extract("cases.test.ts", source).tests == ["the ask-only price:L1", "book is closed:L5"]
+}

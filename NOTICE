@@ -1,0 +1,15 @@
+Knowledge Compiler for Blood
+
+The repository workflow adapts Google Cloud Knowledge Compiler 1.4.6.
+Copyright 2026 Google LLC. Distributed under Apache 2.0. See LICENSE.
+https://github.com/GoogleCloudPlatform/knowledge-compiler/tree/ab93cc8bf74396617c6583db1dbce7b59e856f36
+
+The Blood implementation adapts OKF generation, query scoring and graph data
+from scripts/vault_query.py and scripts/vault_graph.py. Git snapshot refresh,
+evidence checks, the desktop reader and the browser renderer are new.
+
+The application uses Blood v0.0.20 and the BloodMagic UI library
+https://github.com/voidfab/bloodmagic/tree/0e17913ac93e27e393db19bb429245ff20d116c2
+Third-party notices and license terms are in licenses/.
+
+The program license does not grant rights to indexed repositories or their contents.

@@ -1,0 +1,71 @@
+namespace reader
+
+fn sidebar(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
+    v.col("sidebar", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), gap: 6.0 }) { mut v =>
+        v.col("tools", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets { left: 16.0, top: 18.0, right: 16.0, bottom: 4.0 } }) { mut v =>
+            let field = v.style(ui.Style {
+                bg: .Some(ink(theme.bg_canvas)), color: .Some(ink(if s.query == "" { theme.text_muted } else { theme.text_primary }))
+                caret_ink: .Some(ink(theme.accent)), border: .Some(ink(theme.border_subtle)), border_w: 1.0
+                font: ui.Font.sized(14.0, ui.FACE_REGULAR), pad: ui.Insets.xy(11.0, 10.0)
+            })
+            v.field("search", "Search all pages", s.query, ui.FieldSpec { h: .Fixed(40.0), style: field }) { move text => Msg.Input(move text) }
+            v.on_key(.Down, ui.Mods {}, Msg.Step(1))
+            v.on_key(.Up, ui.Mods {}, Msg.Step(-1))
+            v.on_key(.Enter, ui.Mods {}, Msg.Step(0))
+            v.on_key(.Escape, ui.Mods {}, Msg.Clear)
+            v.row("shelves", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 3.0, align: .Center }) { mut v =>
+                if s.query == "" {
+                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources] {
+                        button(mut v, shelf.name(), shelf.name(), if shelf == .Components { .Fixed(106.0) } else { .Fill }, s.shelf == shelf, theme, .Browse(shelf))
+                    }
+                } else {
+                    let name = if s.fuzzy && !s.hits.is_empty() { "title matches" } else if s.hits.len() == 1 { "result" } else { "results" }
+                    label(mut v, "matches", "${s.hits.len()} $name", 12.5, ui.FACE_MEDIUM, theme.text_secondary)
+                    v.space()
+                    button(mut v, "clear", "Clear  Esc", .Fixed(100.0), false, theme, .Clear)
+                }
+            }
+        }
+        v.scroll("list-${s.shelf.name()}-${s.query}", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            if s.hits.is_empty() {
+                v.col("none", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    label(mut v, "empty", "No matches", 15.0, ui.FACE_SEMIBOLD, theme.text_primary)
+                    label(mut v, "hint", "Try a symbol or a shorter title.", 13.0, ui.FACE_REGULAR, theme.text_muted)
+                }
+            }
+            for at in s.hits {
+                hit(mut v, s.pages[at], at, at == s.current, box.w - 24.0, theme)
+            }
+        }
+        v.row("footer", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+            label(mut v, "keys", "↑ ↓  Browse      ⌘K  Search", 12.0, ui.FACE_REGULAR, theme.text_muted)
+            v.space()
+            if s.hits.get_cloned(s.cursor) == .Some(s.current) {
+                label(mut v, "count", "${s.cursor + 1} / ${s.hits.len()}", 12.0, ui.FACE_MEDIUM, theme.text_secondary)
+            }
+        }
+    }
+}
+
+priv fn hit(mut v: ui.View<Msg>, page: kc.Page, at: u64, active: bool, w: f32, theme: bm_theme.ThemeTokens) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { ink(theme.bg_elevated.lerp(theme.accent, 0.09)) } else { ui.Color.clear() })
+        hover_bg: .Some(ink(theme.bg_elevated)), pressed_bg: .Some(ink(theme.border_subtle))
+    })
+    let tags = page.tags.lines()
+    let group = if tags.len() > 1 { tags[1].clone() } else { "repository" }
+    let kind = if Shelf.Guides.contains(page.id) { std.text.upper(group) } else if Shelf.Components.contains(page.id) { "COMPONENT" } else { "DIRECTORY" }
+    let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+    let lines = wrap(mut v, page.title, font, w - 32.0, 2)
+    let height: f32 = if lines.contains("\n") { 76.0 } else { 58.0 }
+    v.stack("hit$at", ui.Box.fixed(w, height)) { mut v =>
+        v.rect("press", ui.Box { w: .Fill, h: .Fill, style: st })
+        v.on_click(Msg.Pick(at))
+        v.describe(0u8, page.title)
+        if active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 3.0, height), fill: ink(theme.accent) }) }
+        v.col("row", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+            label(mut v, "kind", kind, 10.5, ui.FACE_SEMIBOLD, if active { theme.accent_hover } else { theme.text_muted })
+            label(mut v, "title", lines, 14.0, ui.FACE_MEDIUM, if active { theme.text_primary } else { theme.text_secondary })
+        }
+    }
+}

@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+assets="$here/../Resources"
+export KC_ASK_HELPER="$assets/tool/ask"
+vault="$assets/snapshot"
+if [[ -n ${KC_REPO:-} ]]; then
+    export KC_OUT="${KC_OUT:-$HOME/Library/Caches/dev.blood.library}"
+    if "$assets/tool/library" update; then
+        vault="$KC_OUT/current"
+    else
+        /usr/bin/osascript -e 'display dialog "Refresh failed. Open the bundled snapshot?" buttons {"Cancel", "Open Offline"} default button "Open Offline" cancel button "Cancel" with title "Blood Library"'
+        unset KC_REPO
+    fi
+fi
+exec "$here/Reader" "$vault"

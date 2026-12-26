@@ -1,0 +1,56 @@
+namespace kc
+
+test "public and private Blood functions with effects yield direct call sites" {
+    let body = "pub fn judged(t: Transition) -> Answer fails { Bad } {\n    let invoice = Invoice.read(t)?\n    if invoice.why_not() is .Some(why) { return .Passed { why } }\n    invoice.writer.flush(t)\n}\npriv fn Invoice.read(t: Transition) -> Invoice { storage.Row.read(t) }"
+    let hits = extract("invoice.blood", body).calls
+    assert hits.len() == 4
+    assert hits[0].caller == "judged" && hits[0].callee == "Invoice.read" && hits[0].line == 2 && !hits[0].r#test
+    assert hits[1].callee == "invoice.why_not"
+    assert hits[2].callee == "invoice.writer.flush"
+    assert hits[3].caller == "Invoice.read" && hits[3].callee == "storage.Row.read" && hits[3].line == 6
+}
+
+test "test title connects to observed calls through assertions without copying fixture data" {
+    let body = "test \"read the board\" {\n    assert (Look { id: \"ghost()\" }).judged(call(\"ask()\")) == \"OK\"\n    assert row.judged(call(\"again\")).ends_with(\"OK\")\n}"
+    let hits = extract("case.blood", body).calls
+    assert hits.len() == 3
+    assert hits[0].r#test && hits[0].caller == "read the board" && hits[0].callee == "judged"
+    assert hits[1].callee == "call" && hits[1].line == 2
+    assert hits[2].callee == "row.judged"
+    assert std.json.encode(hits[0]).contains("\"test\":true")
+}
+
+test "nested TS arrows restore the enclosing caller and exclude data and matchers" {
+    let body = "export const watch = async (server: string) => {\n  const count = (line: string) => { add(line) }\n  const replies = repliesOf(server)\n  if (replies) await replies.answersTo(lines)\n}\ntest('agreement', async () => {\n  expect(getCount(step)).toEqual({test: 'wrong()'})\n})\nunsigned()"
+    let hits = extract("live-replies.ts", body).calls
+    assert hits.len() == 4
+    assert hits[0].caller == "count" && hits[0].callee == "add"
+    assert hits[1].caller == "watch" && hits[1].callee == "repliesOf"
+    assert hits[2].callee == "replies.answersTo" && hits[2].line == 4
+    assert hits[3].caller == "agreement" && hits[3].r#test && hits[3].callee == "getCount"
+}
+
+test "multiline TS strings, comments and private material do not become calls" {
+    let body = "function doWork() {\n  const t = `hello\n  poison()\n  `\n  /*\n  test('phantom', () => notReal())\n  */\n  run() // later()\n  ghp_Abc123()\n}\ntest('Bearer private', () => privateTest())\ntest('/Users/secret/path', () => privatePath())"
+    let facts = extract("script.ts", body)
+    assert facts.calls.len() == 1
+    assert facts.calls[0].caller == "doWork" && facts.calls[0].callee == "run" && facts.calls[0].line == 8
+}
+
+test "expression-bodied arrows and table-driven test wrappers have distinct owners" {
+    let body = "const close = v => debit(v)\nconst read = (v: V) => lookup(v)\ntest.each([\n  [\"foo()\"],\n])(\n  'fixture', async (s) => {\n    expect(await rerun(s)).toBe(true)\n  })"
+    let hits = extract("book.test.ts", body).calls
+    assert hits.len() == 3
+    assert hits[0].caller == "close" && hits[0].callee == "debit"
+    assert hits[1].caller == "read" && hits[1].callee == "lookup"
+    assert hits[2].r#test && hits[2].caller == "fixture" && hits[2].callee == "rerun"
+}
+
+test "destructuring, Blood variants and built-in methods do not become call edges" {
+    let body = "fn decide() { let (a, b) = observed()\n.Unlisted(a)\nMode.Open(b) }"
+    let hits = extract("policy.blood", body).calls
+    assert hits.len() == 1 && hits[0].callee == "observed"
+    let script = "const plan = (rows) => Array.isArray(rows) ? Promise.all(orders(rows)) : []"
+    let other = extract("plan.ts", script).calls
+    assert other.len() == 1 && other[0].callee == "orders"
+}

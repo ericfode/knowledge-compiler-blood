@@ -1,0 +1,152 @@
+namespace reader
+
+@derive(Copy)
+enum Survey {
+    Toggle
+    Scope { linked: bool }
+    Depth
+    Fit
+    Zoom { scale: f32, x: f32, y: f32 }
+    Press { x: f32, y: f32, at: Option<u64>, open: bool }
+    Move { x: f32, y: f32, at: Option<u64> }
+    Release { x: f32, y: f32 }
+    Cancel
+}
+
+struct Camera {
+    visible: bool = false
+    linked: bool = false
+    depth: bool = false
+    zoom: f32 = 1.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    yaw: f32 = 0.0
+    hover: Option<u64> = .None
+    clicked: Option<u64> = .None
+    drag: Option<Grab> = .None
+}
+
+@derive(Copy)
+struct Grab {
+    x: f32
+    y: f32
+    at: Option<u64>
+    open: bool
+    moved: bool = false
+}
+
+fn Camera.handle(mut c: Camera, action: Survey) -> Option<u64> {
+    if !c.visible && !(action is .Toggle) { return .None }
+    match action {
+        .Toggle => if c.visible { c.hide() } else { c.visible = true }
+        .Scope { linked } => { c.linked = linked; c.fit() }
+        .Depth => { c.depth = !c.depth; c.fit() }
+        .Fit => c.fit()
+        .Zoom { scale, x, y } => {
+            let zoom = std.f32.clamp(c.zoom * scale, 0.35, 12.0)
+            c.dx = x + (c.dx - x) * (zoom / c.zoom)
+            c.dy = y + (c.dy - y) * (zoom / c.zoom)
+            c.zoom = zoom
+            c.hover = .None
+            c.clicked = .None
+        }
+        .Press { x, y, at, open } => {
+            let repeat = open && c.clicked.is_some()
+            c.drag = .Some(Grab { x, y, at: if repeat { c.clicked } else { at }, open: repeat })
+            c.clicked = .None
+        }
+        .Move { x, y, at } => if c.drag.is_some() { c.pan(x, y) } else { c.hover = at }
+        .Release { x, y } => {
+            c.pan(x, y)
+            let .Some(grab) = c.drag else { return .None }
+            c.drag = .None
+            c.hover = .None
+            if !grab.moved {
+                if grab.open { c.hide() } else { c.clicked = grab.at }
+                return grab.at
+            }
+        }
+        .Cancel => { c.hover = .None; c.drag = .None; c.clicked = .None }
+    }
+    .None
+}
+
+fn Camera.hide(mut c: Camera) {
+    c.visible = false
+    c.clicked = .None
+    c.drag = .None
+    c.hover = .None
+}
+
+fn Camera.fit(mut c: Camera) {
+    c.zoom = 1.0
+    c.dx = 0.0
+    c.dy = 0.0
+    c.yaw = if c.depth { 0.46 } else { 0.0 }
+    c.hover = .None
+    c.drag = .None
+}
+
+priv fn Camera.pan(mut c: Camera, x: f32, y: f32) {
+    let .Some(grab) = c.drag else { return }
+    let dx = x - grab.x
+    let dy = y - grab.y
+    if !grab.moved && dx * dx + dy * dy < 16.0 { return }
+    if c.depth { c.yaw += dx * 0.009 } else { c.dx += dx }
+    c.dy += dy
+    c.hover = .None
+    c.drag = .Some(Grab { x, y, moved: true, ..grab })
+}
+
+@derive(Copy)
+struct Dot {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    radius: f32 = 0.0
+}
+
+struct Projection {
+    dots: Vec<Dot>
+    shown: Vec<u64>
+    links: Vec<Edge>
+}
+
+fn Camera.project(c: Camera, network: Network, selected: u64, size: ui.Size) -> Projection {
+    let dots = Vec.filled<Dot>(network.nodes.len(), Dot {})
+    let shown: Vec<u64> = []
+    if c.linked {
+        shown.push(selected)
+        for index in network.nodes[selected].neighbors { shown.push(index) }
+    } else {
+        for index in 0..network.nodes.len() { shown.push(index) }
+    }
+    let cx = size.w * 0.5
+    let cy = size.h * 0.5
+    let cos = c.yaw.cos()
+    let sin = c.yaw.sin()
+    let count = shown.len().to_f32()
+    for i in 0..shown.len() {
+        let index = shown[i]
+        let node = network.nodes[index]
+        let x = node.x
+        let y = node.y
+        if c.linked {
+            let ring = count < 13.0
+            let a = if ring { i.to_f32() * 6.283185 / (count.max(2.0) - 1.0) - 1.570796 } else { i.to_f32() * 2.399963 }
+            let r: f32 = if i == 0 { 0.0 } else if ring { 0.76 } else { (i.to_f32() / count).sqrt() * 0.94 }
+            x = a.cos() * r
+            y = a.sin() * r
+        }
+        let z = if c.linked && i == 0 { 0.0 } else { node.z }
+        let f: f32 = if c.depth { 0.84 + (z * cos - x * sin) * 0.24 } else { 1.0 }
+        let base: f32 = match node.kind { .Index => 6.0, .Component => 4.9, .Guide => 4.1, .Source => 2.65 }
+        let boost: f32 = if c.linked && count < 30.0 { 3.0 } else { 0.0 }
+        dots[index] = Dot {
+            x: cx + c.dx + (cx - 30.0) * (x * cos + z * sin) * c.zoom * f
+            y: cy + c.dy + (cy - 27.0) * y * c.zoom * f
+            radius: (base + node.weight * 3.8 + boost) * c.zoom.sqrt().min(1.65) * f
+        }
+    }
+    let links = [edge for edge in network.edges if dots[edge.a].radius > 0.0 && dots[edge.b].radius > 0.0]
+    Projection { dots, shown, links }
+}

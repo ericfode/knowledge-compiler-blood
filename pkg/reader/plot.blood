@@ -1,0 +1,123 @@
+namespace reader
+
+@derive(Copy)
+struct Caption {
+    box: ui.Rect
+    at: u64
+}
+
+fn strokes(mut v: ui.View<Msg>, size: ui.Size, p: Projection, aim: u64, kind: Category, t: bm_theme.ThemeTokens) {
+    let light = ui.canvas.StrokeStyle { width: 0.8, ink: wash(t.info, if p.links.len() < 70 { 0.16 } else { 0.032 }) }
+    let bold = ui.canvas.StrokeStyle { width: 1.55, ink: wash(kind.tint(t), 0.75) }
+    let start: u64 = 0
+    while start < p.links.len() {
+        let end = std.num.min(start + ui.canvas.CTX_STROKES, p.links.len())
+        v.canvas_static("edges$start", size) { mut c =>
+            c.set_clip(ui.Rect.new(0.0, 0.0, size.w, size.h))
+            for i in start..end {
+                let edge = p.links[i]
+                let a = p.dots[edge.a]
+                let b = p.dots[edge.b]
+                let active = edge.a == aim || edge.b == aim
+                c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, b.y), if active { bold } else { light })
+            }
+        }
+        start = end
+    }
+}
+
+fn draw_nodes(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui.Size, t: bm_theme.ThemeTokens) {
+    for at in p.shown {
+        let d = p.dots[at]
+        if !inside(d, size) { continue }
+        let tint = s.network.nodes[at].kind.tint(t)
+        let lit = at == aim || at == s.current
+        let linked = s.network.nodes[aim].neighbors.contains(at)
+        let r = d.radius + if lit { 2.2 } else if linked { 0.85 } else { 0.0 }
+        if lit {
+            disc(mut v, d, r + 8.0, wash(tint, 0.14))
+            disc(mut v, d, r + 4.0, ink(if at == s.current { t.text_primary } else { tint }))
+            disc(mut v, d, r + 2.5, ink(t.bg_canvas))
+        } else if linked {
+            disc(mut v, d, r + 2.5, wash(tint, 0.2))
+        }
+        let strength: f32 = if lit || linked { 1.0 } else if s.network.nodes[at].kind == .Source { 0.56 } else { 0.90 }
+        disc(mut v, d, r, wash(tint, strength))
+    }
+}
+
+fn titles(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui.Size, t: bm_theme.ThemeTokens) -> Vec<Caption> {
+    let captions: Vec<Caption> = []
+    let order: Vec<u64> = [s.current]
+    for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
+        if !s.map.linked && ((k == .Guide && s.map.zoom < 1.45) || (k == .Source && s.map.zoom < 2.2)) { continue }
+        for at in p.shown {
+            if at != s.current && s.network.nodes[at].kind == k { order.push(at) }
+        }
+    }
+    if !order.contains(aim) { order.push(aim) }
+    for at in order {
+        let d = p.dots[at]
+        if !inside(d, size) { continue }
+        let selected = at == s.current
+        let lit = selected || at == aim
+        let node = s.network.nodes[at]
+        let tint = node.kind.tint(t)
+        let font = ui.Font.aligned(if selected { 12.5 } else { 11.5 }, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        let limit: f32 = if selected { 215.0 } else if s.map.linked { 176.0 } else { 130.0 }
+        let raw = s.pages[at].title
+        let name = if node.kind == .Source { short_source(raw) } else { raw.clone() }
+        let title = wrap(mut v, name, font, limit, 1)
+        let width = v.measure_text(title, font) + 13.0
+        let .Some(box) = room(d, width, size, selected, captions) else { continue }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: box, radius: 4.0
+            fill: if lit { ink(t.bg_surface) } else { wash(t.bg_canvas, 0.91) }
+            border_color: ink(tint), border_w: if lit { 1.0 } else { 0.0 }
+        })
+        let _ = v.paint_text(title, ui.PaintText { at: box, font, color: ink(if lit { t.text_primary } else { tint }) })
+        captions.push(Caption { at, box })
+    }
+    captions
+}
+
+fn short_source(title: str) -> str {
+    let parts = title.split(" · ")
+    if parts.len() != 2 { return title.clone() }
+    let dir = std.path.file_name(parts[0]) ?? parts[0].clone()
+    "$dir · ${parts[1]}"
+}
+
+priv fn room(d: Dot, w: f32, size: ui.Size, lit: bool, captions: Vec<Caption>) -> Option<ui.Rect> {
+    let h: f32 = if lit { 23.0 } else { 18.0 }
+    let offset = d.radius + if lit { 9.0 } else { 3.0 }
+    let x = std.f32.clamp(d.x - w * 0.5, 3.0, size.w - w - 3.0)
+    for candidate in [
+        ui.Rect.new(x, d.y + offset, w, h),
+        ui.Rect.new(x, d.y - offset - h, w, h),
+        ui.Rect.new(d.x + offset, d.y - h * 0.5, w, h),
+        ui.Rect.new(d.x - w - offset, d.y - h * 0.5, w, h)
+    ] {
+        if candidate.x < 0.0 || candidate.y < 0.0 || candidate.x + w > size.w || candidate.y + h > size.h { continue }
+        let free = for caption in captions {
+            let b = caption.box
+            if b.x < candidate.x + w + 3.0 && b.x + b.w + 3.0 > candidate.x && b.y < candidate.y + h + 2.0 && b.y + b.h + 2.0 > candidate.y {
+                break false
+            }
+        } else { true }
+        if free { return .Some(candidate) }
+    }
+    .None
+}
+
+priv fn inside(d: Dot, size: ui.Size) -> bool {
+    d.x >= 0.0 && d.y >= 0.0 && d.x <= size.w && d.y <= size.h
+}
+
+priv fn disc(mut v: ui.View<Msg>, d: Dot, r: f32, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(d.x - r, d.y - r, 2.0 * r, 2.0 * r), fill: color, radius: r })
+}
+
+priv fn wash(t: bm_theme.Rgba, alpha: f32) -> ui.Color {
+    ui.Color { a: alpha, ..ink(t) }
+}

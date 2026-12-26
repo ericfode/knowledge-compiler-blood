@@ -1,0 +1,16 @@
+{
+  "title": "Why do two page links draw one line?",
+  "summary": "The reader draws one line between two pages even when both pages point to each other.",
+  "body": "Network.new creates a vertex for every page before following any links. It looks up each target by page ID. A missing page, a self-reference or an out-of-range position contributes no edge. The first valid link records both pages as neighbors and appends one edge. When the reader encounters the reverse link, the neighbor check succeeds and it skips the duplicate. This also lets Linked view find a page whose only connection is an incoming link.",
+  "sources": [
+    {"path": "pkg/reader/network.blood", "first": 26, "last": 34, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"},
+    {"path": "pkg/reader/network.blood", "first": 35, "last": 38, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"},
+    {"path": "pkg/reader/network.blood", "first": 39, "last": 45, "blob": "3d26fe7a524c1ebfef001d388a17772b8e8662ef"}
+  ],
+  "steps": [
+    {"title": "Create a vertex for each page", "narration": "Imagine a guide and a source page. Both get a place in the graph before the reader looks at their links.", "source": 1},
+    {"title": "Resolve the link", "narration": "The guide points to the source page. The reader finds its position and checks whether the two pages are already neighbors.", "source": 2},
+    {"title": "Record both directions", "narration": "The reader adds each page to the other's neighbor list and draws one line. Either page can now find the other.", "source": 3},
+    {"title": "Skip the return link", "narration": "When the source page points back to the guide, the pair is already connected. The reader skips that link and the graph keeps a single line.", "source": 2}
+  ]
+}

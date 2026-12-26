@@ -1,0 +1,134 @@
+namespace reader
+
+struct Network {
+    nodes: Vec<Vertex>
+    edges: Vec<Edge>
+}
+
+struct Vertex {
+    kind: Category
+    neighbors: Vec<u64> = []
+    x: f32 = 0.0
+    y: f32 = 0.0
+    z: f32 = 0.0
+    weight: f32 = 0.0
+}
+
+@derive(Copy)
+struct Edge {
+    a: u64
+    b: u64
+}
+
+@derive(Copy, Eq)
+enum Category { Index, Component, Guide, Source }
+
+fn Network.new(pages: Vec<kc.Page>, positions: Map<str, u64>) -> Network {
+    let nodes: Vec<Vertex> = []
+    let edges: Vec<Edge> = []
+    for page in pages {
+        let kind = Category.of(page.id)
+        let digest = std.crypto.sha256(std.bytes.of_str(page.id))
+        let depth = std.bytes.load_u32_be(digest[0..32], 8).to_f32() / 4294967295.0 - 0.5
+        nodes.push(Vertex { kind, z: if kind == .Index { 0.0 } else { depth } })
+    }
+    for i in 0..pages.len() {
+        for target in pages[i].links {
+            let .Some(j) = positions.lookup(target) else { continue }
+            if j == i || j >= pages.len() || nodes[i].neighbors.contains(j) { continue }
+            nodes[i].neighbors.push(j)
+            nodes[j].neighbors.push(i)
+            edges.push(Edge { a: i, b: j })
+        }
+    }
+    pack(mut nodes)
+    Network { nodes, edges }
+}
+
+priv fn Category.of(path: str) -> Category {
+    if path == "index.md" { return .Index }
+    if path.starts_with("wiki/entities/") { return .Component }
+    if path.starts_with("wiki/sources/") { return .Source }
+    .Guide
+}
+
+@derive(Copy)
+priv struct Cluster {
+    x: f32
+    y: f32
+    r: f32
+}
+
+priv fn pack(mut nodes: Vec<Vertex>) {
+    let hubs: Vec<u64> = []
+    let satellites = Vec.filled<Vec<u64>>(nodes.len(), [])
+    let placed: Vec<Cluster> = []
+    let degree: u64 = 1
+    for i in 0..nodes.len() {
+        let node = nodes[i]
+        degree = std.num.max(degree, node.neighbors.len())
+        if node.kind == .Index {
+            placed.push(Cluster { x: 0.0, y: 0.0, r: 3.0 })
+            continue
+        }
+        let hub = i
+        if node.kind != .Component {
+            for j in node.neighbors {
+                if nodes[j].kind == .Component { hub = j; break }
+            }
+        }
+        if hub == i { hubs.push(i) }
+        else { satellites[hub].push(i) }
+    }
+    hubs.sort_by { a, b =>
+        if satellites[a].len() > satellites[b].len() { .Less }
+        else if satellites[a].len() < satellites[b].len() { .Greater }
+        else { .Equal }
+    }
+    let step: u64 = 0
+    let previous: u64 = 0
+    for hub in hubs {
+        let count = satellites[hub].len()
+        if count != previous { previous = count; step = 0 }
+        let radius = count.to_f32().sqrt() + 1.85
+        let center = locate(placed, radius, mut step)
+        placed.push(center)
+        nodes[hub].x = center.x
+        nodes[hub].y = center.y
+        for i in 0..count {
+            let j = satellites[hub][i]
+            let angle = i.to_f32() * 2.399963 + nodes[hub].z * 6.283185
+            let distance = (i.to_f32() + 3.0).sqrt()
+            nodes[j].x = center.x + distance * angle.cos()
+            nodes[j].y = center.y + distance * angle.sin()
+        }
+    }
+    let width: f32 = 1.0
+    let height: f32 = 1.0
+    for node in nodes {
+        width = width.max(node.x.abs())
+        height = height.max(node.y.abs())
+    }
+    for node in mut nodes {
+        node.x /= width
+        node.y /= height
+        node.weight = (node.neighbors.len().to_f32() / degree.to_f32()).sqrt()
+    }
+}
+
+priv fn locate(placed: Vec<Cluster>, radius: f32, mut step: u64) -> Cluster {
+    loop (j: u64 = step) {
+        let angle = j.to_f32() * 2.399963 + 0.81
+        let distance = j.to_f32().sqrt() * 0.86
+        let x = distance * angle.cos() * 1.25
+        let y = distance * angle.sin() / 1.25
+        let clear = for other in placed {
+            let dx = other.x - x
+            let dy = other.y - y
+            let separation = other.r + radius + 0.65
+            if dx * dx + dy * dy < separation * separation { break false }
+        } else { true }
+        if clear { step = j + 1; return Cluster { x, y, r: radius } }
+        continue(j + 1)
+    }
+}
