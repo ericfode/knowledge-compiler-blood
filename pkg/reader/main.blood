@@ -7,7 +7,8 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("usage: reader VAULT [--query TEXT] [--page ID] [--ask] [--graph | --linked] [--3d] [--diagram] [--step NUMBER] [--picture FILE] [--frame-ms NUMBER]")
             return 2
         }
-        let .Some(s) = load(folder) else {
+        let history = std.sys.Env.var("KC_HISTORY_PAGES") ?? "$folder/history-pages.json"
+        let .Some(s) = load(folder, history) else {
             std.sys.Stdio.eprintln("Cannot load pages.json and report.json from $folder")
             return 1
         }
@@ -37,7 +38,7 @@ pub fn main() -> u8 {
                 "--query" => s.update(.Input(args[i + 1].clone()))
                 "--page" => {
                     let .Some(at) = s.positions.lookup(args[i + 1]) else { return 2 }
-                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources] {
+                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources, Shelf.History] {
                         if shelf.contains(args[i + 1]) { s.update(.Browse(shelf)); break }
                     }
                     s.update(.Pick(at))
@@ -61,7 +62,21 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn load(folder: str) -> Option<Library> needs { std.sys.Fs } {
+@derive(std.Json)
+priv struct History { revision: str, pages: Vec<kc.Page> }
+
+priv fn add_history(mut pages: Vec<kc.Page>, revision: str, text: str) {
+    let .Some(h) = (try std.json.decode<History>(text)).ok() else { return }
+    if h.revision != revision { return }
+    let seen = Set.new<str>()
+    for page in pages { let _ = seen.insert(page.id.clone()) }
+    for page in h.pages {
+        if !Shelf.History.contains(page.id) || !seen.insert(page.id.clone()) { return }
+    }
+    for page in move h.pages { pages.push(move page) }
+}
+
+priv fn load(folder: str, history: str) -> Option<Library> needs { std.sys.Fs } {
     let pages = std.json.decode<Vec<kc.Page>>(std.sys.Fs.read_text("$folder/pages.json") ?? "") ?? []
     if pages.is_empty() { return .None }
     let report = std.sys.Fs.read("$folder/report.json") ?? []
@@ -71,6 +86,7 @@ priv fn load(folder: str) -> Option<Library> needs { std.sys.Fs } {
     let entries = try { info.field("entries")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     let withheld = try { info.field("withheld")?.as_u64()? } catch { std.json.Bad { .. } => { return .None } }
     if !kc.valid_web(web) || !kc.valid_hash(revision) { return .None }
+    if !history.is_empty() { add_history(mut pages, revision, std.sys.Fs.read_text(history) ?? "") }
     let s = Library.new(move pages, Snapshot { web, revision }, entries, withheld)
     s.diagrams = std.json.decode<Map<str, kc.Diagram>>(std.sys.Fs.read_text("$folder/diagrams.json") ?? "{}") ?? Map.new()
     .Some(move s)

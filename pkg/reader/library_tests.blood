@@ -33,6 +33,25 @@ test "full text hits match the CLI and keys move between them" {
     assert s.hits == [1]
 }
 
+test "history is searchable only for the matching revision and stays outside model prompts" {
+    let pages = fixture().pages
+    let history = History { revision: SAMPLE_REV.clone(), pages: [
+        kc.Page { id: "wiki/history/timeline.md", title: "Timeline", aliases: "", tags: "history\ntimeline", headings: "", body: "Workers", links: [] }
+    ] }
+    add_history(mut pages, "stale", std.json.encode(history))
+    assert pages.len() == 4
+    add_history(mut pages, SAMPLE_REV, std.json.encode(history))
+    add_history(mut pages, SAMPLE_REV, std.json.encode(history))
+    assert pages.len() == 5
+    let s = Library.new(move pages, sample_snapshot(), 3, 0)
+    s.update(.Browse(.History))
+    assert s.hits == [4]
+    s.update(.Input("workers"))
+    assert s.current == 4
+    s.update(.Ask(.Toggle))
+    assert !s.ask.visible
+}
+
 test "Bloodmagic finds abbreviated titles when no full text terms match" {
     let s = fixture()
     s.update(.Input("usrasgn"))

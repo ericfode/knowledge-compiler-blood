@@ -1,0 +1,55 @@
+namespace kc
+
+priv fn trace(id: str, root: str, move episodes: Vec<Vec<str>>) -> Session {
+    Session { id: id.clone(), root: root.clone(), episodes }
+}
+
+priv fn sample(move sessions: Vec<Session>) -> Evidence {
+    Evidence {
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        minimum: 2
+        roles: [Role { name: "review", actions: ["test"] }, Role { name: "repair", actions: ["edit"] }]
+        sessions
+    }
+}
+
+test "retries, siblings and separate bursts of one task supply one vote" {
+    let work = sample([
+        trace("a", "a", [["edit", "test", "edit", "test"], ["edit", "test"]])
+        trace("b", "a", [["edit", "test"]])
+        trace("c", "c", [["edit"], ["test"]])
+    ])
+    assert processes(work)?.patterns.is_empty()
+}
+
+test "grouping and minimum support can change without changing the record" {
+    let work = sample([
+        trace("child", "first", [["read", "edit", "edit", "test"]])
+        trace("other", "other", [["read", "edit", "test"]])
+        trace("last", "last", [["edit", "test"]])
+    ])
+    let report = processes(work)?
+    assert report.patterns.len() == 3
+    assert report.patterns[0].steps == ["edit", "test"]
+    assert report.patterns[0].support == 3
+    assert report.patterns[0].examples == ["child", "other", "last"]
+    assert report.patterns[1].steps == ["read", "edit", "test"]
+    assert report.patterns[1].worker == "review"
+    assert report.workers[0].roots == 3
+    assert report.workers[0].patterns == 2
+    work.minimum = 3
+    work.roles.remove(0)?
+    let fewer = processes(work)?
+    assert fewer.patterns.len() == 1
+    assert fewer.patterns[0].worker == "repair"
+    assert fewer.patterns[0].support == 3
+}
+
+test "duplicate sessions, free text and a one-off threshold are refused" {
+    let s = trace("a", "a", [["test"]])
+    assert (try processes(sample([s.clone(), s.clone()]))).is_err()
+    assert (try processes(sample([trace("b", "b", [["read", "cat private.txt"]])]))).is_err()
+    let work = sample([s])
+    work.minimum = 1
+    assert (try processes(work)).is_err()
+}
