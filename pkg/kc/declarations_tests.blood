@@ -1,0 +1,50 @@
+namespace kc
+
+test "a manifest describes only the dependencies resolved from this checkout" {
+    let text = """
+    Package {
+        name: "sample" // Dep { name: "hidden" }
+        deps: [
+            Dep { name: "one", caps: [.Fs, .Clock] },
+            Dep { name: "ui", source: .Blood }
+            Dep { source: .Git { url: "https://example.com/repo", path: "one" }, name: "remote" }
+            Dep { name: "nested.core", source: .Workspace }
+        ]
+        test_deps: [
+            Dep { name: "fixture", source: .Path { path: "../test" } },
+            Dep { source: DepSource.Workspace, name: "sample-test" }
+        ]
+        batches: [Batch { name: "ignored", include: ["name: ] }"] }]
+    }
+    """
+    let .Some(result) = Declaration.parse("nested/package.blood", text) else { assert false; return }
+    assert result.name == "sample"
+    assert result.deps == ["one", "nested.core"]
+    assert result.test_deps == ["fixture", "sample-test"]
+    assert result.paths.len() == 1
+    assert result.paths.get("fixture")? == "../test"
+}
+
+test "workspace members and escaped punctuation survive comments without adding text from other fields" {
+    let text = "Workspace { members: [\".\", \"lib/*\", \"a\\\"b\", // ]\n \"pkg/runtime\"] default: [\".\"] }"
+    let .Some(result) = Declaration.parse("workspace.blood", text) else { assert false; return }
+    assert result.name.is_empty()
+    assert result.members == [".", "lib/*", "a\"b", "pkg/runtime"]
+    assert Declaration.parse("package.blood", text).is_none()
+    assert Declaration.parse("nested/notworkspace.blood", text).is_none()
+}
+
+test "ambiguous or incomplete manifests contribute no declarations" {
+    for bad in [
+        "", "Package {}", "Package {name:\"x\"} garbage", "Package {name:\"x\" name:\"y\"}",
+        "Package {name:\"a\" deps:[Dep {name:\"b\"}", "Package {name:\"a\" deps:[Dep {}]}",
+        "Package {name:\"a\" deps:[Dep {name:\"b\", source: .Path {}}]}",
+        "Package {name:\"a\" deps:[Dep {name:\"b\"}] test_deps:[Dep {name:\"b\"}]}",
+        "Package {name:\"a\" deps:[Dep {name:\"b\", source: .Bogus}]}",
+        "Package {name:\"a\" deps:[Dep {name:\"b\", sorce: .Blood}]}",
+        "Package {name:\"a\" caps: [}", "Package {name:\"a\\"
+    ] {
+        assert Declaration.parse("package.blood", bad).is_none()
+    }
+    assert Declaration.parse("workspace.blood", "Workspace { default: [] }").is_none()
+}

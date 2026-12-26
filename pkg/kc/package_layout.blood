@@ -1,0 +1,75 @@
+namespace kc
+
+@derive(Copy)
+pub struct PackagePoint {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn package_layout(pages: Vec<Page>, indices: Map<str, u64>) -> Map<u64, PackagePoint> {
+    let outgoing = Vec.filled<Vec<u64>>(pages.len(), [])
+    let incoming = Vec.filled<Vec<u64>>(pages.len(), [])
+    let members = Vec.new<u64>()
+    for i in 0..pages.len() {
+        let .Some(info) = pages[i].package_info else { continue }
+        members.push(i)
+        for target in info.deps {
+            let .Some(j) = indices.lookup(target) else { continue }
+            if j >= pages.len() || pages[j].package_info.is_none() || i == j { continue }
+            outgoing[i].push(j)
+            incoming[j].push(i)
+        }
+    }
+    let remaining = [edges.len() for edges in outgoing]
+    let ready = [i for i in members if remaining[i] == 0 && !incoming[i].is_empty()]
+    let columns = Vec.new<Vec<u64>>()
+    while !ready.is_empty() {
+        let next = Vec.new<u64>()
+        for i in ready {
+            for j in incoming[i] {
+                remaining[j] -= 1
+                if remaining[j] == 0 { next.push(j) }
+            }
+        }
+        columns.push(move ready)
+        ready = move next
+    }
+    let other = [i for i in members if remaining[i] > 0 || (outgoing[i].is_empty() && incoming[i].is_empty())]
+    if !other.is_empty() {
+        if columns.is_empty() { columns.push([]) }
+        let left = columns.len() - 1
+        for i in other { columns[left].push(i) }
+    }
+    let rows = Vec.filled<f64>(pages.len(), 0.5)
+    for col in columns { spread_rows(col, mut rows) }
+    for _ in 0..3 {
+        for column in mut columns { order_rows(mut column, outgoing, mut rows) }
+        for i in 0..columns.len() {
+            let j = columns.len() - 1 - i
+            order_rows(mut columns[j], incoming, mut rows)
+        }
+    }
+    let points = Map.new<u64,PackagePoint>()
+    for i in 0..columns.len() {
+        let x = if columns.len() == 1 { 0.5 } else { 1.0 - i.to_f64() / (columns.len() - 1).to_f64() }
+        for index in columns[i] { points.insert(index, PackagePoint { x, y: rows[index] }) }
+    }
+    points
+}
+
+priv fn spread_rows(column: Vec<u64>, mut rows: Vec<f64>) {
+    for i in 0..column.len() { rows[column[i]] = (i.to_f64() + 0.5) / column.len().to_f64() }
+}
+
+priv fn order_rows(mut column: Vec<u64>, adjacent: Vec<Vec<u64>>, mut rows: Vec<f64>) {
+    for i in column {
+        if adjacent[i].is_empty() { continue }
+        let y: f64 = 0.0
+        for j in adjacent[i] { y += rows[j] }
+        rows[i] = y / adjacent[i].len().to_f64()
+    }
+    column.sort_by { a, b =>
+        if rows[a] < rows[b] { .Less } else if rows[a] > rows[b] { .Greater } else { .Equal }
+    }
+    spread_rows(column, mut rows)
+}

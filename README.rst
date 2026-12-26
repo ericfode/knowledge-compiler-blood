@@ -27,7 +27,10 @@ then **Play**. The system voice narrates each step. Turn off Voice to
 use timed captions. Pausing and resuming speech repeats the current step.
 
 Press **Command-G** to see the graph. Click a dot or label to select a
-page. **Linked** shows its neighbors, including pages that link back to it.
+page. In repositories with two or more Blood packages the graph opens
+in **Packages**. Select a package to highlight what it uses and what
+uses it. **Linked** shows its neighbors, including source pages and
+incoming links. **All pages** shows the whole library.
 Drag to pan, scroll to zoom or drag in **3D** to rotate. Double-click to
 read a page. **Command-K** searches the index.
 
@@ -125,8 +128,19 @@ the native summaries without session IDs. Only ``KC_INCLUDE_HISTORY=1
 What the graph means
 --------------------
 
-The graph connects guides, components, source pages and the repository
-index. A source page groups up to 32 files in a directory. Its diagram
+Each Blood package gets a page named by its nearest ``package.blood``.
+The page lists its local dependencies, namespaces and directories.
+In **Packages**, arrows point from a package to a dependency. Gold arrows
+show test-only dependencies. The compiler resolves names and relative
+paths within the nearest ``workspace.blood`` membership list. Packages
+outside a workspace remain visible. Unresolved local dependencies appear
+on their package page without an arrow. External Git and Blood packages
+are omitted from the dependency map.
+
+The full graph connects guides, components, source pages and the repository
+index. A source page groups up to 32 files in a directory, or up to 512
+when the entire directory is binary. Blood source links use unambiguous
+namespace references and qualified calls within the same package. A diagram
 samples calls when available and otherwise describes files. The compiler
 uses declarations, imports, test names and lexical call sites to describe
 code without depending on comments. Blood and TypeScript/JavaScript get

@@ -1,0 +1,133 @@
+namespace kc
+
+@derive(std.Json)
+pub struct PackageInfo {
+    pub name: str
+    pub deps: Vec<str> = []
+    pub test_deps: Vec<str> = []
+}
+
+@derive(Copy, Eq)
+pub enum Relation { Page, Dependency, Test }
+
+pub fn Page.relation(page: Page, target: str) -> Relation {
+    if page.package_info is .Some(info) {
+        if info.deps.contains(target) { return .Dependency }
+        if info.test_deps.contains(target) { return .Test }
+    }
+    .Page
+}
+
+priv struct Packages {
+    priv roots: Map<str, Declaration> = Map.new()
+    priv workspaces: Map<str, Declaration> = Map.new()
+    priv members: Map<str, str> = Map.new()
+}
+
+fn Packages.from_manifest(manifest: Manifest) -> Packages {
+    let result = Packages {}
+    for item in manifest.files {
+        let .Some(d) = item.declaration else { continue }
+        let dir = parent_dir(item.entry.path)
+        if d.name.is_empty() { result.workspaces.insert(dir, d.clone()) }
+        else { result.roots.insert(dir, d.clone()) }
+    }
+    for root in result.roots.keys_view() {
+        let .Some(workspace) = nearest(result.workspaces, root) else { continue }
+        let .Some(w) = result.workspaces.get_view(workspace) else { continue }
+        let relative = std.path.relative(workspace, root)
+        for pattern in w.members.view_of() {
+            if member_path(relative, pattern) {
+                result.members.insert(root.clone(), workspace.clone())
+                break
+            }
+        }
+    }
+    result
+}
+
+priv fn package_group(packages: Packages, dir: str) -> str {
+    let at = if dir.is_empty() { "." } else { dir.clone() }
+    loop {
+        if packages.roots.contains(at) { return move at }
+        if at == "." { return component(dir) }
+        if packages.workspaces.contains(at) {
+            let group = component(dir)
+            return if packages.roots.contains(group) { move at } else { move group }
+        }
+        at = parent_dir(at)
+    }
+}
+
+priv fn describe_package(packages: Packages, group: str, mut hub: Page, labels: Map<str,str>, revision: str, web: str) {
+    let .Some(d) = packages.roots.get_view(group) else { return }
+    let path = std.path.normalize(std.path.join(group, "package.blood"))
+    hub.tags.push("\n$group")
+    hub.body.push("[${label(path)}]($web/blob/$revision/${url_path(path)})\n\n")
+    let info = PackageInfo { name: d.name.clone() }
+    for testing in [false, true] {
+        let names = if testing { d.test_deps.view_of() } else { d.deps.view_of() }
+        if names.len == 0 { continue }
+        hub.body.push(if testing { "## Test dependencies\n\n" } else { "## Local dependencies\n\n" })
+        for name in names {
+            let .Some(target) = packages.resolve(group, name, d.paths.lookup(name)) else {
+                hub.body.push("- ${label(name)} · unresolved\n")
+                continue
+            }
+            let id = hub_id(target)
+            if info.deps.contains(id) || info.test_deps.contains(id) { continue }
+            hub.add(id, labels.get(id) ?? name.clone())
+            if testing { info.test_deps.push(move id) } else { info.deps.push(move id) }
+        }
+        hub.body.push("\n")
+    }
+    hub.package_info = .Some(move info)
+}
+
+priv fn Packages.resolve(packages: Packages, from: str, name: str, path: Option<str>) -> Option<str> {
+    let .Some(workspace) = packages.members.get_view(from) else { return .None }
+    let found: Option<str> = .None
+    for root in packages.members.keys_view() {
+        if root == from { continue }
+        let .Some(other) = packages.members.get_view(root) else { continue }
+        if workspace != other { continue }
+        if path is .Some(p) {
+            if p.starts_with("/") || std.path.normalize(std.path.join(from, p)) != root { continue }
+        } else {
+            let .Some(d) = packages.roots.get_view(root) else { continue }
+            if d.name != name { continue }
+        }
+        if found.is_some() { return .None }
+        found = .Some(root.clone())
+    }
+    found
+}
+
+priv fn member_path(relative: str, pattern: str) -> bool {
+    if pattern.is_empty() || pattern.starts_with("/") || pattern.contains("//") { return false }
+    let p = std.path.normalize(pattern)
+    if p == relative { return true }
+    let deep = p == "**" || p.ends_with("/**")
+    if !deep && !pattern.ends_with("/*") { return false }
+    let parent = parent_dir(p)
+    let rest = if parent == "." { relative.clone() } else { relative.strip_prefix("$parent/") ?? "" }
+    if rest.is_empty() || (!deep && rest.contains("/")) { return false }
+    for part in rest.split("/") { if part.starts_with(".") { return false } }
+    true
+}
+
+priv fn parent_dir(path: str) -> str {
+    let dir = std.path.parent(path) ?? "."
+    if dir.is_empty() { "." } else { dir }
+}
+
+priv fn nearest(roots: Map<str, Declaration>, dir: str) -> Option<str> {
+    let at = if dir.is_empty() { "." } else { dir.clone() }
+    loop {
+        if roots.contains(at) { return .Some(move at) }
+        if at == "." { return .None }
+        at = parent_dir(at)
+    }
+}
+
+priv fn hub_id(group: str) -> str { "wiki/entities/${slug(group)}.md" }

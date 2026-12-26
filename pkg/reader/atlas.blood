@@ -5,7 +5,7 @@ fn atlas(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, t: bm_theme.Theme
     let p = s.map.project(s.network, s.current, size)
     let aim = s.map.hover ?? s.current
     v.col("graph", ui.Box.fixed(box.w, box.h)) { mut v =>
-        graph_tools(s.map, p, mut v, box.w, t)
+        graph_tools(s.map, p, !s.network.packages.is_empty(), mut v, box.w, t)
         let captions: Vec<Caption> = []
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("plot", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
@@ -16,24 +16,26 @@ fn atlas(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, t: bm_theme.Theme
             }
         }
         v.on_input(|move e| graph_input(move e, p, captions))
-        legend(s.map, mut v, box.w, t)
+        legend(s.map, p, mut v, box.w, t)
         graph_footer(s, mut v, aim, box.w, t)
     }
 }
 
-priv fn graph_tools(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
+priv fn graph_tools(c: Camera, p: Projection, packages: bool, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
     v.row("tools", ui.Box { w: .Fill, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 4.0, align: .Center }) { mut v =>
         let pages = p.shown.len()
         let links = p.links.len()
-        let totals = if pages == 1 { "1 page   ·   0 links" } else if links == 1 { "$pages pages   ·   1 link" } else { "$pages pages   ·   $links links" }
-        if w > 735.0 {
-            label(mut v, "name", "Page graph", 16.0, ui.FACE_SEMIBOLD, t.text_primary)
+        let totals = if c.scope == .Packages { if pages == 1 { "1 package" } else { "$pages packages" } }
+            else if pages == 1 { "1 page   ·   0 links" } else if links == 1 { "$pages pages   ·   1 link" } else { "$pages pages   ·   $links links" }
+        if w > 745.0 {
+            label(mut v, "name", if c.scope == .Packages { "Blood dependencies" } else { "Page graph" }, 16.0, ui.FACE_SEMIBOLD, t.text_primary)
             v.spacer("breath", .Fixed(8.0), .Fixed(1.0))
         }
-        label(mut v, "totals", totals, 12.5, ui.FACE_MEDIUM, t.text_secondary)
+        if w >= 610.0 || !packages || c.scope == .Packages { label(mut v, "totals", totals, 12.5, ui.FACE_MEDIUM, t.text_secondary) }
         v.space()
-        button(mut v, "all", "All pages", .Fixed(80.0), !c.linked, t, .Graph(.Scope(false)))
-        button(mut v, "linked", "Linked", .Fixed(68.0), c.linked, t, .Graph(.Scope(true)))
+        if packages { button(mut v, "packages", "Packages", .Fixed(82.0), c.scope == .Packages, t, .Graph(.Scope(.Packages))) }
+        button(mut v, "all", "All pages", .Fixed(80.0), c.scope == .All, t, .Graph(.Scope(.All)))
+        button(mut v, "linked", "Linked", .Fixed(68.0), c.scope == .Linked, t, .Graph(.Scope(.Linked)))
         button(mut v, "depth", "3D", .Fixed(44.0), c.depth, t, .Graph(.Depth))
         v.spacer("gap", .Fixed(7.0), .Fixed(1.0))
         button(mut v, "out", "−", .Fixed(32.0), false, t, .Graph(.Zoom { scale: 0.8, x: 0.0, y: 0.0 }))
@@ -42,14 +44,22 @@ priv fn graph_tools(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm
     }
 }
 
-priv fn legend(c: Camera, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
+priv fn legend(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm_theme.ThemeTokens) {
     v.row("legend", ui.Box { w: .Fill, h: .Fixed(36.0), pad: ui.Insets.xy(20.0, 0.0), gap: 6.0, align: .Center }) { mut v =>
-        for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
-            let title = k.name()
-            let dot = v.style(ui.Style { bg: .Some(ink(k.tint(t))), radius: 4.0 })
-            v.rect("dot$title", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
-            label(mut v, title, title, 12.0, ui.FACE_MEDIUM, t.text_secondary)
-            v.spacer("after$title", .Fixed(8.0), .Fixed(1.0))
+        if c.scope == .Packages {
+            let tests: u64 = 0
+            for link in p.links { if link.relation == .Test { tests += 1 } }
+            label(mut v, "direct", "⟶   ${p.links.len() - tests} direct", 12.5, ui.FACE_MEDIUM, t.info)
+            v.spacer("between", .Fixed(12.0), .Fixed(1.0))
+            label(mut v, "tests", "┄→   $tests test only", 12.5, ui.FACE_MEDIUM, t.warning)
+        } else {
+            for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
+                let title = k.name()
+                let dot = v.style(ui.Style { bg: .Some(ink(k.tint(t))), radius: 4.0 })
+                v.rect("dot$title", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+                label(mut v, title, title, 12.0, ui.FACE_MEDIUM, t.text_secondary)
+                v.spacer("after$title", .Fixed(8.0), .Fixed(1.0))
+            }
         }
         v.space()
         let drag = if c.depth { "Drag to rotate" } else { "Drag to pan" }
@@ -61,16 +71,31 @@ priv fn graph_footer(s: Library, mut v: ui.View<Msg>, aim: u64, w: f32, t: bm_th
     let swatch = v.style(ui.Style { bg: .Some(ink(t.bg_surface)) })
     v.row("selected", ui.Box { w: .Fill, h: .Fixed(68.0), pad: ui.Insets.xy(20.0, 0.0), style: swatch, align: .Center }) { mut v =>
         let node = s.network.nodes[aim]
+        let hint = if aim == s.current { "SELECTED" } else { "CLICK TO SELECT" }
         let count = node.neighbors.len()
         let noun = if count == 1 { "link" } else { "links" }
-        let hint = if aim == s.current { "SELECTED" } else { "CLICK TO SELECT" }
+        let overview = s.map.scope == .Packages
+        let meta = if overview {
+            if s.pages[aim].package_info is .Some(info) {
+                "$hint     /     ${info.deps.len()} DIRECT     /     ${info.test_deps.len()} TEST ONLY"
+            } else { "BLOOD WORKSPACE" }
+        } else { "$hint     /     ${std.text.upper(node.kind.name())}     /     $count $noun" }
+        let name = if overview {
+            if s.network.packages.contains(aim) {
+                let root = s.pages[aim].tags.lines().get(1) ?? ""
+                "${s.pages[aim].title}    ·    $root"
+            }
+            else { "Select a package to inspect its dependencies" }
+        } else { s.pages[aim].title.clone() }
         v.col("details", ui.Box { w: .Fixed(w - 164.0), gap: 5.0 }) { mut v =>
-            label(mut v, "meta", "$hint     /     ${std.text.upper(node.kind.name())}     /     $count $noun", 11.0, ui.FACE_SEMIBOLD, node.kind.tint(t))
-            let title = wrap(mut v, s.pages[aim].title, ui.Font.sized(15.0, ui.FACE_MEDIUM), w - 180.0, 1)
+            label(mut v, "meta", meta, 11.0, ui.FACE_SEMIBOLD, if overview { t.info } else { node.kind.tint(t) })
+            let title = wrap(mut v, name, ui.Font.sized(15.0, ui.FACE_MEDIUM), w - 180.0, 1)
             label(mut v, "title", title, 15.0, ui.FACE_MEDIUM, t.text_primary)
         }
         v.space()
-        button(mut v, "read", "Read page   →", .Fixed(112.0), true, t, .Graph(.Toggle))
+        if !overview || s.network.packages.contains(s.current) {
+            button(mut v, "read", "Read page   →", .Fixed(112.0), true, t, .Graph(.Toggle))
+        }
     }
 }
 

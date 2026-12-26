@@ -58,21 +58,34 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
         values[at].push(i)
         paths.insert(path.clone(), i)
     }
+    let packages = Packages.from_manifest(manifest)
     let owners = Map.new<str, str>()
+    let scopes = Map.new<str, str>()
+    let namespaces = Map.new<str, Vec<str>>()
+    let by_name = Map.new<str, str>()
     let labels = Map.new<str, str>()
     let clusters = Map.new<str, Vec<str>>()
     let coverage = Map.new<str, Vec<Source>>()
     let review = Vec.new<Review>()
     let active: u64 = 0
     for dir in dirs.keys_view() {
-        let group = component(dir)
+        let group = package_group(packages, dir)
         let at = clusters.ensure(group.clone(), [])
         let indices = dirs.get(dir) ?? []
+        let assets = for i in indices { if manifest.files[i].kind != "binary" { break false } } else { true }
+        let limit: u64 = if assets { 512 } else { 32 }
         let start: u64 = 0
         while start < indices.len() {
-            let end = std.num.min(start + 32, indices.len())
-            let id = "wiki/sources/${slug(dir)}-${start / 32 + 1}.md"
-            let page = directory(id, dir, manifest, indices[start..end], web)
+            let end = std.num.min(start + limit, indices.len())
+            let id = "wiki/sources/${slug(dir)}-${start / limit + 1}.md"
+            let page = directory(id, dir, group, manifest, indices[start..end], web)
+            let scope = if packages.roots.contains(group) { group.clone() } else { "" }
+            let names = index_blood(manifest, indices[start..end], scope, id, mut by_name)
+            if !scope.is_empty() {
+                scopes.insert(id.clone(), move scope)
+                for name in names { page.tags.push("\n$name") }
+                if !names.is_empty() { namespaces.insert(id.clone(), move names) }
+            }
             diagrams.insert(id.clone(), code_tour(manifest, indices[start..end], web))
             labels.insert(id.clone(), page.title.clone())
             let values = clusters.values_view_mut()
@@ -82,12 +95,17 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
             start = end
         }
     }
-    dependencies(manifest, owners, labels, mut pages)
+    references(manifest, owners, labels, scopes, by_name, mut pages)
     let home = blank("index.md", if web == "repo:" { "Repository" } else { std.path.file_name(web) ?? "Repository" }, "repository")
     home.body.push("Source snapshot [${revision[0..10]}]($web/commit/$revision) · ${manifest.files.len()} tracked entries\n\n")
     home.body.push("Choose a component to explore its directories. Line labels identify declarations and tests at the indexed revision. Test names describe intended behavior.\n\n")
     let back = Map.new<str, Vec<str>>()
-    for group in clusters.keys_view() { labels.insert("wiki/entities/${slug(group)}.md", group.clone()) }
+    for group in clusters.keys_view() {
+        let name = if packages.roots.get_view(group) is .Some(d) { d.name.clone() }
+            else if packages.workspaces.contains(group) { "$group · workspace files" }
+            else { group.clone() }
+        labels.insert(hub_id(group), label(name))
+    }
     let first_guide = pages.len()
     for name in guides.keys_view() {
         let .Some(guide) = guides.get_cloned(name) else { continue }
@@ -115,8 +133,7 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
         for source in guide.sources {
             let file = source.path
             page.body.push("- [$file · ${source.first}–${source.last}]($web/blob/$revision/${url_path(file)}#L${source.first}-L${source.last})\n")
-            let group = component(std.path.parent(file) ?? "")
-            let hub = "wiki/entities/${slug(group)}.md"
+            let hub = hub_id(package_group(packages, std.path.parent(file) ?? ""))
             if !page.links.contains(hub) {
                 let at = back.ensure(hub.clone(), [])
                 let values = back.values_view_mut()
@@ -152,17 +169,26 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
     }
     home.body.push("\n## Components\n\n")
     for group in clusters.keys_view() {
-        let id = "wiki/entities/${slug(group)}.md"
-        let hub = blank(id, group, "component")
-        home.add(id, group)
+        let id = hub_id(group)
+        let hub = blank(id, labels.get(id) ?? group.clone(), "component")
+        home.add(id, hub.title)
+        describe_package(packages, group, mut hub, labels, revision, web)
         let questions = back.get(id) ?? []
         if !questions.is_empty() {
             hub.body.push("## Questions\n\n")
             for guide in questions { hub.add(guide, labels.get(guide) ?? guide.clone()) }
             hub.body.push("\n")
         }
-        hub.body.push("## Directory catalog\n\n")
-        for member in clusters.get(group) ?? [] {
+        let members = clusters.get(group) ?? []
+        let titled = false
+        for member in members {
+            let .Some(names) = namespaces.get_view(member) else { continue }
+            if !titled { hub.body.push("## Namespaces\n\n"); titled = true }
+            let title = labels.get(member) ?? member.clone()
+            for name in names.view_of() { hub.add(member, "$name · $title") }
+        }
+        hub.body.push("\n## Directory catalog\n\n")
+        for member in members {
             hub.add(member, labels.get(member) ?? member.clone())
             let at = back.ensure(member.clone(), [])
             let values = back.values_view_mut()
@@ -224,11 +250,11 @@ priv fn blank(id: str, title: str, tags: str) -> Page {
     Page { id: id.clone(), title: label(title), tags: tags.clone(), aliases: "", headings: "", links: [], body: "# ${label(title)}\n\n" }
 }
 
-priv fn directory(id: str, dir: str, manifest: Manifest, rows: [u64], web: str) -> Page {
+priv fn directory(id: str, dir: str, group: str, manifest: Manifest, rows: [u64], web: str) -> Page {
     let at = if dir.is_empty() || dir == "." { "Root files" } else { dir.clone() }
     let first = std.path.file_name(manifest.files[rows[0]].entry.path) ?? ""
     let title = if rows.len > 1 { "$at · $first …" } else { "$at · $first" }
-    let page = blank(id, title, "directory\n${component(dir)}")
+    let page = blank(id, title, "directory\n$group")
     let revision = manifest.revision
     for index in rows {
         let item = manifest.files[index]
@@ -246,7 +272,7 @@ priv fn directory(id: str, dir: str, manifest: Manifest, rows: [u64], web: str) 
     page
 }
 
-priv fn Page.add(mut page: Page, id: str, title: str) {
+fn Page.add(mut page: Page, id: str, title: str) {
     let target = if page.id == "index.md" { id.clone() } else { "../../$id" }
     page.body.push("- [$title]($target)\n")
     if !page.links.contains(id) { page.links.push(id.clone()) }
@@ -261,31 +287,55 @@ priv fn Page.related(mut page: Page, labels: Map<str, str>) {
     }
 }
 
-priv fn dependencies(manifest: Manifest, owners: Map<str, str>, labels: Map<str, str>, mut pages: Vec<Page>) {
-    let by_name = Map.new<str, str>()
-    let indices = Map.new<str, u64>()
-    for i in 0..pages.len() { indices.insert(pages[i].id.clone(), i) }
-    for item in manifest.files {
+priv fn index_blood(manifest: Manifest, rows: [u64], scope: str, owner: str, mut by_name: Map<str, str>) -> Vec<str> {
+    let names = Set.new<str>()
+    for i in rows {
+        let item = manifest.files[i]
+        if item.kind != "Blood" { continue }
+        let prefix = ""
         for symbol in item.facts.symbols {
-            if !symbol.starts_with("namespace ") { continue }
-            let key = symbol.split(":")[0].strip_prefix("namespace ") ?? ""
-            let owner = owners.get(item.entry.path) ?? ""
-            if by_name.lookup(key) is .Some(known) {
-                if known != owner { by_name.insert(key.clone(), "") }
-            } else { by_name.insert(key.clone(), owner.clone()) }
+            let name = symbol.split(":")[0].clone()
+            if name.starts_with("namespace ") {
+                let ns = name.strip_prefix("namespace ") ?? ""
+                let _ = names.insert(ns.clone())
+                prefix = ns.clone()
+                register_name(mut by_name, "$scope:$ns", owner)
+            } else if !scope.is_empty() && !prefix.is_empty() { register_name(mut by_name, "$scope:$prefix.$name", owner) }
         }
     }
+    [n.clone() for n in names.items_view()]
+}
+
+priv fn register_name(mut by_name: Map<str,str>, key: str, owner: str) {
+    if by_name.lookup(key) is .Some(known) {
+        if known != owner { by_name.insert(key.clone(), "") }
+    } else { by_name.insert(key.clone(), owner.clone()) }
+}
+
+priv fn references(manifest: Manifest, owners: Map<str, str>, labels: Map<str, str>, scopes: Map<str, str>, by_name: Map<str,str>, mut pages: Vec<Page>) {
+    let indices = Map.new<str, u64>()
+    for i in 0..pages.len() { indices.insert(pages[i].id.clone(), i) }
     for item in manifest.files {
         let path = item.entry.path
         let .Some(from) = owners.lookup(path) else { continue }
         let .Some(i) = indices.lookup(from) else { continue }
+        let scope = scopes.get(from) ?? ""
+        if item.kind == "Blood" && !scope.is_empty() {
+            for call in item.facts.calls {
+                if !call.callee.contains(".") { continue }
+                let .Some(target) = by_name.get_view("$scope:${call.callee}") else { continue }
+                if target != from && !target.is_empty() && !pages[i].links.contains(target) { pages[i].links.push(target.to_owned()) }
+            }
+        }
         for name in item.facts.imports {
-            if pages[i].links.len() >= 6 { break }
+            if item.kind != "Blood" && pages[i].links.len() >= 6 { break }
             let target = if name.starts_with(".") {
                 owners.get(std.path.normalize(std.path.join(std.path.parent(path) ?? "", name))) ?? ""
             } else if name.starts_with("@") && name.split("/").len() == 2 {
                 owners.get("packages/${name.split("/")[1]}/src/index.ts") ?? ""
-            } else if item.kind == "Blood" { by_name.get(name) ?? "" } else { "" }
+            } else if item.kind == "Blood" {
+                by_name.get("$scope:$name") ?? ""
+            } else { "" }
             if target != from && labels.contains(target) && !pages[i].links.contains(target) { pages[i].links.push(move target) }
         }
     }

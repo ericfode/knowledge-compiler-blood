@@ -31,6 +31,21 @@ for page, d in diagrams.items():
         if page.startswith("wiki/concepts/"):
             assert step["target"] in pages[page]["body"]
 assert {n["id"]: n["markdown"] for n in graph["nodes"]} == {k: v["body"] for k, v in pages.items()}
+packages = {k: p["package_info"] for k, p in pages.items() if p.get("package_info")}
+nodes = {n["id"]: n for n in graph["nodes"] if n.get("package_name")}
+assert set(nodes) == set(packages)
+directed = set()
+for path, info in packages.items():
+    node = nodes[path]
+    assert node["package_name"] == info["name"]
+    assert 0 <= node["package_x"] <= 1 and 0 <= node["package_y"] <= 1
+    assert not set(info["deps"]).intersection(info["test_deps"])
+    for field, relation in [("deps", "dependency"), ("test_deps", "test")]:
+        for target in info[field]:
+            assert target in packages and target != path and target in pages[path]["links"]
+            directed.add((path, target, relation))
+arrows = [(e["source"], e["target"], e["relation"]) for e in graph["edges"] if e["relation"] != "page"]
+assert set(arrows) == directed and len(arrows) == len(directed)
 shell = re.sub('<script id="data".*?</script>', '', body, flags=re.S).lower()
 assert not any(s in shell for s in ["google", "gemini", "__bloodmagic_styles__", "#4285f4"])
 assert "--accent:" in shell and "--panel:" in shell

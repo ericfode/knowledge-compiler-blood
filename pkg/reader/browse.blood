@@ -56,7 +56,7 @@ priv fn hit(mut v: ui.View<Msg>, page: kc.Page, at: u64, active: bool, w: f32, t
     })
     let tags = page.tags.lines()
     let group = if tags.len() > 1 { tags[1].clone() } else { "repository" }
-    let kind = if Shelf.Guides.contains(page.id) || Shelf.History.contains(page.id) { std.text.upper(group) } else if Shelf.Components.contains(page.id) { "COMPONENT" } else { "DIRECTORY" }
+    let kind = if Shelf.Guides.contains(page.id) || Shelf.History.contains(page.id) { std.text.upper(group) } else if page.package_info.is_some() { "BLOOD PACKAGE" } else if Shelf.Components.contains(page.id) { "COMPONENT" } else { "DIRECTORY" }
     let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     let lines = wrap(mut v, page.title, font, w - 32.0, 2)
     let height: f32 = if lines.contains("\n") { 76.0 } else { 58.0 }

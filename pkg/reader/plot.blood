@@ -11,7 +11,7 @@ fn strokes(mut v: ui.View<Msg>, size: ui.Size, p: Projection, aim: u64, kind: Ca
     let bold = ui.canvas.StrokeStyle { width: 1.55, ink: wash(kind.tint(t), 0.75) }
     let start: u64 = 0
     while start < p.links.len() {
-        let end = std.num.min(start + ui.canvas.CTX_STROKES, p.links.len())
+        let end = std.num.min(start + ui.canvas.CTX_STROKES / 3, p.links.len())
         v.canvas_static("edges$start", size) { mut c =>
             c.set_clip(ui.Rect.new(0.0, 0.0, size.w, size.h))
             for i in start..end {
@@ -19,10 +19,35 @@ fn strokes(mut v: ui.View<Msg>, size: ui.Size, p: Projection, aim: u64, kind: Ca
                 let a = p.dots[edge.a]
                 let b = p.dots[edge.b]
                 let active = edge.a == aim || edge.b == aim
-                c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, b.y), if active { bold } else { light })
+                if edge.relation == .Page {
+                    c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, b.y), if active { bold } else { light })
+                } else {
+                    arrow(mut c, a, b, edge.relation == .Test, active, p.dots[aim].radius > 0.0, t)
+                }
             }
         }
         start = end
+    }
+}
+
+priv fn arrow(mut c: ui.canvas.Ctx, a: Dot, b: Dot, testing: bool, active: bool, focused: bool, t: bm_theme.ThemeTokens) {
+    let from = ui.canvas.Pt.new(a.x, a.y)
+    let to = ui.canvas.Pt.new(b.x, b.y)
+    let distance = from.dist(to)
+    if distance < a.radius + b.radius + 10.0 { return }
+    let bend = (28.0 / distance).min(0.14)
+    let control = ui.canvas.Pt.new((a.x + b.x) * 0.5 + (b.y - a.y) * bend, (a.y + b.y) * 0.5 - (b.x - a.x) * bend)
+    let d = control.dist(to)
+    let x = (b.x - control.x) / d
+    let y = (b.y - control.y) / d
+    let gap = b.radius + if active { 7.0 } else { 3.0 }
+    let end = ui.canvas.Pt.new(b.x - x * gap, b.y - y * gap)
+    let opacity: f32 = if active { 1.0 } else if focused { 0.12 } else if testing { 0.76 } else { 0.38 }
+    let st = ui.canvas.StrokeStyle { width: if active { 1.8 } else { 1.1 }, ink: wash(if testing { t.warning } else { t.info }, opacity) }
+    c.quad_bezier(from, control, end, if testing { ui.canvas.StrokeStyle { dash_period: 9.0, dash_duty: 0.56, ..st } } else { st })
+    let h: f32 = if active { 8.0 } else { 6.0 }
+    for side in [-0.5f32, 0.5f32] {
+        c.line(end, ui.canvas.Pt.new(end.x - h * (x - y * side), end.y - h * (y + x * side)), st)
     }
 }
 
@@ -48,14 +73,15 @@ fn draw_nodes(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui
 
 fn titles(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui.Size, t: bm_theme.ThemeTokens) -> Vec<Caption> {
     let captions: Vec<Caption> = []
-    let order: Vec<u64> = [s.current]
+    let order: Vec<u64> = []
+    if p.shown.contains(s.current) { order.push(s.current) }
+    if aim != s.current && p.shown.contains(aim) { order.push(aim) }
     for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
-        if !s.map.linked && ((k == .Guide && s.map.zoom < 1.45) || (k == .Source && s.map.zoom < 2.2)) { continue }
+        if s.map.scope != .Linked && ((k == .Guide && s.map.zoom < 1.45) || (k == .Source && s.map.zoom < 2.2)) { continue }
         for at in p.shown {
-            if at != s.current && s.network.nodes[at].kind == k { order.push(at) }
+            if at != s.current && at != aim && s.network.nodes[at].kind == k { order.push(at) }
         }
     }
-    if !order.contains(aim) { order.push(aim) }
     for at in order {
         let d = p.dots[at]
         if !inside(d, size) { continue }
@@ -64,9 +90,9 @@ fn titles(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui.Siz
         let node = s.network.nodes[at]
         let tint = node.kind.tint(t)
         let font = ui.Font.aligned(if selected { 12.5 } else { 11.5 }, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
-        let limit: f32 = if selected { 215.0 } else if s.map.linked { 176.0 } else { 130.0 }
+        let limit: f32 = if selected { 215.0 } else if s.map.scope != .All { 176.0 } else { 130.0 }
         let raw = s.pages[at].title
-        let name = if node.kind == .Source { short_source(raw) } else { raw.clone() }
+        let name = if node.kind == .Source { s.pages[at].tags.lines().get(2) ?? short_source(raw) } else { raw.clone() }
         let title = wrap(mut v, name, font, limit, 1)
         let width = v.measure_text(title, font) + 13.0
         let .Some(box) = room(d, width, size, selected, captions) else { continue }

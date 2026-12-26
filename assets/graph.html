@@ -36,7 +36,7 @@ kbd{border:1px solid var(--line);padding:2px 5px;font:11px var(--mono)}
 #results button.active{background:var(--hover);box-shadow:inset 3px 0 var(--accent)}
 #results small{margin:0 0 4px;padding:0;border:0;display:block}
 main{display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,35vw,680px);flex:1;min-height:0}
-#map{position:relative;min-height:0;overflow:hidden;isolation:isolate}
+#map{position:relative;min-height:0;overflow:hidden;isolation:isolate;container-type:inline-size}
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 #caption{position:absolute;left:var(--pad);top:var(--pad);pointer-events:none}
 .eyebrow,#results small{font:500 11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:1.15px;color:var(--muted)}
@@ -47,7 +47,10 @@ canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 #zoom{bottom:var(--pad);top:auto}
 #legend{position:absolute;bottom:var(--pad);left:var(--pad);display:flex;gap:18px;height:34px;align-items:center;color:var(--body);font-size:12px}
 #legend span:before{content:'';display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--dot)}
-#legend span:nth-child(2):before{transform:rotate(45deg);border-radius:0}
+#legend .guide:before{transform:rotate(45deg);border-radius:0}
+#legend .edge:before{width:18px;height:0;vertical-align:middle;border-top:2px solid var(--info);border-radius:0}
+#legend .test:before{border-top:dashed 2px var(--warning)}
+#map.packages #legend .page,#map:not(.packages) #legend .edge{display:none}
 #tip{position:absolute;z-index:2;pointer-events:none;max-width:min(290px,80%);padding:7px 10px;background:var(--panel);border:1px solid var(--rule);font-size:13px;overflow-wrap:anywhere}
 aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 nav{flex-shrink:0;padding:11px var(--pad);border-bottom:1px solid var(--line)}
@@ -73,7 +76,7 @@ header{height:54px;padding:0 12px}#home{font-size:16px;gap:6px}#home svg{width:2
 main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex:1;border:0;border-top:1px solid var(--line)}nav{padding:5px 13px}article{padding:18px 18px 38px}#caption strong{font-size:14px}#caption span{display:none}#legend{font-size:10px}.controls button{height:28px;padding:0 7px}#zoom,#legend{bottom:6px}#jump{display:inline-flex}main.reading #map{display:none}#legend span:last-child{display:none}#query::placeholder{font-size:12px}}
 
 #diagram{gap:6px;color:var(--accent)}
-#map.walk{background-image:radial-gradient(var(--line) .6px,transparent .9px);background-size:22px 22px;container-type:inline-size}
+#map.walk{background-image:radial-gradient(var(--line) .6px,transparent .9px);background-size:22px 22px}
 #map.walk>:is(canvas,#legend,#zoom,#tip,#caption),#map.walk .modes button:not(#diagram){display:none}
 #map.walk .modes{z-index:2}
 #player{position:absolute;inset:var(--pad);display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:var(--space)}
@@ -116,7 +119,19 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 @media(max-width:1020px){#player{inset:14px}}
 @media(max-width:830px){
  #diagram svg{display:none}
+ #map.packages{height:52%}
  #map.walk{height:70%}
+}
+@container(max-width:650px){
+ #caption strong{font-size:14px}
+ #caption span{font-size:11px}
+ #diagram svg{display:none}
+ .controls button{padding:0 7px}
+}
+@container(max-width:510px){
+ #caption{display:none}
+ #map:not(.walk) .modes{left:var(--pad);justify-content:space-evenly}
+ #map:not(.walk) .modes button{flex:1;padding:0 4px;font-size:12px}
 }
 @container(max-width:620px){
  #scene{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr);gap:10px}
@@ -148,8 +163,8 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 <section id="map" aria-label="Interactive graph">
 <canvas aria-label="Select a node or use search to open a page. Drag to pan and scroll to zoom."></canvas>
 <div id="caption"><strong>Repository map</strong><span></span></div>
-<div class="controls modes"><button id="diagram" aria-pressed="false" aria-controls="player" hidden><svg viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6 9v9h8"/></svg><span>Diagram</span></button><button id="all" aria-pressed="true">All</button><button id="near" aria-pressed="false">Linked</button><button id="depth" aria-pressed="false" title="Toggle 3D rotation">3D</button></div>
-<div id="legend"><span style="--dot:var(--info)">Component</span><span style="--dot:var(--accent)">Guide</span><span style="--dot:var(--success)">Source</span></div>
+<div class="controls modes"><button id="diagram" aria-pressed="false" aria-controls="player" hidden><svg viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6 9v9h8"/></svg><span>Diagram</span></button><button id="packages" aria-pressed="false" hidden>Packages</button><button id="all" aria-pressed="true">All</button><button id="near" aria-pressed="false">Linked</button><button id="depth" aria-pressed="false" title="Toggle 3D rotation">3D</button></div>
+<div id="legend"><span class="edge">Dependency</span><span class="edge test">Test only</span><span class="page" style="--dot:var(--info)">Component</span><span class="page guide" style="--dot:var(--accent)">Guide</span><span class="page" style="--dot:var(--success)">Source</span></div>
 <div class="controls" id="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">+</button></div>
 <div id="tip" hidden></div>
 <section id="player" aria-label="Diagram playback" hidden>
@@ -204,7 +219,10 @@ function external(a,url){
 }
 const byId=new Map(nodes.map(n=>[n.id,n]))
 const home=byId.get('index.md') || nodes[0]
+const packages=nodes.filter(n=>n.package_name)
+$('#packages').hidden=packages.length<2
 const group={anchor:'Overview',concept:'Guide',source:'Source',entity:'Component'}
+const category=n=>n.package_name?'Blood package':group[n.group]
 const order=['concept','entity','source','anchor']
 const clean=s=>s.toLowerCase().replace(/[_./-]+/g,' ')
 for (const n of nodes){
@@ -212,11 +230,12 @@ for (const n of nodes){
  n.title=clean(n.label)
  n.full=clean(n.markdown.replace(/https:\/\/[^)]+/g,'')+' '+n.tags.join(' '))
 }
-const links=[]
-for (const edge of edges) {
- const a=byId.get(edge.source),b=byId.get(edge.target)
- if(a.neighbors.has(b))continue
- a.neighbors.add(b);b.neighbors.add(a);links.push([a,b])
+const links=[],dependencies=[]
+for (const {source,target,relation} of edges) {
+ const a=byId.get(source),b=byId.get(target)
+ if(relation==='dependency'||relation==='test')dependencies.push([a,b,relation])
+ else if(!a.neighbors.has(b))links.push([a,b])
+ a.neighbors.add(b);b.neighbors.add(a)
 }
 $('#revision').append('Snapshot · '+revision.slice(0,9))
 if(github){
@@ -224,7 +243,7 @@ if(github){
  external($('#revision'),web+'/commit/'+revision)
 }
 const input=$('#query'),results=$('#results'),article=$('article')
-let selected=home,trail=[],cursor=-1,highlight=0,near=false
+let selected=home,trail=[],cursor=-1,highlight=0,scope=packages.length>1?'packages':'all'
 function inline(el,line,entry=false){
  let prev=0
  for (const m of line.matchAll(/\[([^\]]*)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g)){
@@ -246,7 +265,7 @@ function visit(n,record=true){
  selected=n
  showFlow(!player.hidden)
  $('#back').disabled=cursor<1;$('#forward').disabled=cursor===trail.length-1
- $('#kind').textContent=group[n.group]+(n.group==='concept'?' / '+n.tags[1]:'')
+ $('#kind').textContent=category(n)+(n.group==='concept'?' / '+n.tags[1]:'')
  article.replaceChildren(create('h1',n.label))
  for(const line of n.markdown.split('\n')){
   if(!line.trim()||line.startsWith('# '))continue
@@ -257,11 +276,12 @@ function visit(n,record=true){
  }
  article.scrollTop=0
  results.hidden=true;input.value='';input.blur()
- if(near)layout()
+ if(scope==='packages'&&!n.package_name&&n!==home)scope='near'
+ if(scope==='near')layout()
  else if(!record||n===home)fit()
  else draw()
 }
-$('#home').onclick=()=>{near=false;layout();visit(home)}
+$('#home').onclick=()=>{scope='all';layout();visit(home)}
 $('#back').onclick=()=>visit(trail[--cursor],false)
 $('#forward').onclick=()=>visit(trail[++cursor],false)
 $('#jump').onclick=()=>{stop();$('main').classList.toggle('reading')}
@@ -275,7 +295,7 @@ function find(){
  if(!hits.length)results.append(create('p','　No matching pages'))
  for(const {n} of hits){
   const b=create('button',n.label)
-  b.prepend(create('small',group[n.group]))
+  b.prepend(create('small',category(n)))
   b.onclick=()=>visit(n)
   results.append(b)
  }
@@ -358,7 +378,7 @@ function seek(at,play=playing){
  link.id='evidence'
  if(byId.has(s.target)){
   const page=byId.get(s.target)
-  link.textContent=(page.label===s.title?'Open '+group[page.group].toLowerCase():page.label)+' →'
+  link.textContent=(page.label===s.title?'Open '+category(page).toLowerCase():page.label)+' →'
   link.href='#'+encodeURIComponent(s.target)
   link.onclick=e=>{e.preventDefault();visit(page)}
  }else if(sourceLink(s.target)){
@@ -411,7 +431,7 @@ window.addEventListener('pagehide',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 
 const canvas=$('canvas'),ctx=canvas.getContext('2d'),tip=$('#tip')
-let w=0,h=0,scale=1,dx=0,dy=0,yaw=0,depth=false,point=null,drag=null,visible=[],connections=[],labels=[]
+let w=0,h=0,scale=1,dx=0,dy=0,yaw=0,depth=false,point=null,drag=null,visible=[],connections=[],arrows=[],labels=[]
 let colors
 function theme(){
  const style=getComputedStyle(document.documentElement),v=k=>style.getPropertyValue('--'+k).trim()
@@ -422,13 +442,25 @@ function layout(){
  if(!w||!h)return
  const dpr=window.devicePixelRatio||1
  canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)
- visible=near?[selected,...selected.neighbors]:nodes
+ const overview=scope==='packages'
+ visible=overview?packages:scope==='near'?[selected,...selected.neighbors]:nodes
  const set=new Set(visible)
- connections=links.filter(([a,b])=>set.has(a)&&set.has(b))
- $('#caption span').textContent=visible.length+' pages  ·  '+connections.length.toLocaleString()+' links'
- $('#all').setAttribute('aria-pressed',!near);$('#near').setAttribute('aria-pressed',near)
+ const shown=([a,b])=>set.has(a)&&set.has(b)
+ connections=overview?[]:links.filter(shown)
+ arrows=dependencies.filter(shown)
+ map.classList.toggle('packages',overview)
+ const tests=arrows.filter(([,,kind])=>kind==='test').length
+ $('#caption strong').textContent=overview?packages.length+' Blood packages':'Repository map'
+ $('#caption span').textContent=overview?(arrows.length-tests)+' direct · '+tests+' test only':visible.length+' pages  ·  '+(connections.length+arrows.length).toLocaleString()+' links'
+ for(const mode of ['packages','all','near'])$('#'+mode).setAttribute('aria-pressed',scope===mode)
  const cx=w/2,cy=h/2+6
- if(near){
+ if(overview){
+  const margin=Math.min(78,w*.11),top=w<=510?55:86
+  for(const n of packages){
+   n.px=margin+n.package_x*(w-2*margin)
+   n.py=top+n.package_y*Math.max(1,h-top-(w<=510?78:98))
+  }
+ }else if(scope==='near'){
   visible.forEach((n,i)=>{
    const r=Math.sqrt(i/visible.length),a=i*2.399963
    n.px=cx+r*(cx-55)*Math.cos(a);n.py=cy+r*(h/2-73)*Math.sin(a)
@@ -469,12 +501,33 @@ function layout(){
  fit()
 }
 function fit(){scale=1;dx=dy=yaw=0;point=null;tip.hidden=true;draw()}
+function arrow(a,b,relation,emphasize,aim){
+ const active=a===aim||b===aim,test=relation==='test'
+ const x=b.X-a.X,y=b.Y-a.Y,d=Math.hypot(x,y)
+ if(d<a.r0+b.r0+8)return
+ const bend=Math.min(28,d*.14)
+ const cx=(a.X+b.X)/2+y/d*bend,cy=(a.Y+b.Y)/2-x/d*bend
+ const angle=Math.atan2(b.Y-cy,b.X-cx),u=Math.cos(angle),v=Math.sin(angle)
+ const end=b.r0+(b===selected||b===aim?8:3),ex=b.X-u*end,ey=b.Y-v*end
+ const head=active?8:6
+ ctx.strokeStyle=test?colors.anchor:colors.entity
+ ctx.globalAlpha=active?1:emphasize?.1:test?.68:.35
+ ctx.lineWidth=active?1.9:1.1
+ if(test)ctx.setLineDash([5,4])
+ ctx.beginPath();ctx.moveTo(a.X,a.Y);ctx.quadraticCurveTo(cx,cy,ex,ey);ctx.stroke()
+ if(test)ctx.setLineDash([])
+ ctx.beginPath()
+ ctx.moveTo(ex-head*(u-v*.5),ey-head*(v+u*.5))
+ ctx.lineTo(ex,ey)
+ ctx.lineTo(ex-head*(u+v*.5),ey-head*(v-u*.5))
+ ctx.stroke()
+}
 function draw(){
  if(!w||!h)return
  ctx.fillStyle=colors.bg;ctx.fillRect(0,0,w,h)
  ctx.fillStyle=colors.line;ctx.globalAlpha=.48
  for(let x=dx%25;x<w;x+=25)for(let y=dy%25;y<h;y+=25)ctx.fillRect(x,y,1.2,1.2)
- const aim=point||selected,emphasize=aim!==home||near
+ const aim=point||selected,near=scope==='near',overview=scope==='packages',emphasize=aim!==home||near
  for(const n of visible){
   const x=n.px-w/2,z=depth?n.z*Math.min(h,w)/530:0
   const f=depth?Math.max(.5,1+(z*Math.cos(yaw)-x*Math.sin(yaw))/Math.max(w,h)*.74):1
@@ -493,6 +546,7 @@ function draw(){
   ctx.globalAlpha=[emphasize?.09:.19,emphasize?.13:.26,.72][level]
   ctx.lineWidth=level===2?1.3:.78;ctx.stroke()
  }
+ for(const [a,b,kind] of arrows)arrow(a,b,kind,emphasize,aim)
  for(const n of visible){
   const {X:x,Y:y,r0:r}=n
   if(x<-20||x>w+20||y<-20||y>h+20)continue
@@ -515,12 +569,22 @@ function draw(){
  candidates.sort((a,b)=>priority(b)-priority(a))
  for(const n of candidates){
   const active=n===aim||n===selected
-  if(w<550&&!active&&labels.length>7)break
-  ctx.font=(active?'600 13px':'500 12px')+' -apple-system, system-ui, sans-serif'
-  const name=n.label.length>33?n.label.slice(0,31)+'…':n.label
-  const width=ctx.measureText(name).width+8,x=n.X-width/2,y=n.Y+n.r0+(active?7:3)
-  if(x<3||x+width>w-3||y<48||y>h-58)continue
-  if(labels.some(b=>x<b.x+b.w+3&&x+width>b.x-3&&Math.abs(y-b.y)<20))continue
+  if(w<550&&!overview&&!active&&labels.length>7)break
+  ctx.font=(active?'600 13px':w<650?'500 11px':'500 12px')+' -apple-system, system-ui, sans-serif'
+  const raw=near&&n.group==='source'&&n.tags[2]?n.tags[2]:n.label
+  const name=raw.length>33?raw.slice(0,31)+'…':raw
+  const width=ctx.measureText(name).width+8,gap=n.r0+(active?7:3)
+  if(n.X<0||n.X>w||n.Y<0||n.Y>h)continue
+  const left=Math.max(3,Math.min(w-width-3,n.X-width/2))
+  const positions=[[left,n.Y+gap]]
+  if(overview)positions.push([left,n.Y-gap-17],[n.X+gap,n.Y-8],[n.X-gap-width,n.Y-8])
+  const room=positions.find(([x,y])=>{
+   if(x<3||x+width>w-3||y<48||y>h-58)return false
+   if(labels.some(b=>x<b.x+b.w+3&&x+width>b.x-3&&Math.abs(y-b.y)<20))return false
+   return !overview||!visible.some(p=>p!==n&&p.X>x-p.r0&&p.X<x+width+p.r0&&p.Y>y-p.r0&&p.Y<y+17+p.r0)
+  })||(overview&&active&&n.Y+gap>=48&&n.Y+gap<=h-58?positions[0]:null)
+  if(!room)continue
+  const [x,y]=room
   labels.push({x,y,w:width,n})
   ctx.fillStyle=colors.bg;ctx.globalAlpha=.88;ctx.fillRect(x,y,width,17)
   ctx.globalAlpha=1;ctx.fillStyle=active?colors[n.group]:emphasize&&!aim.neighbors.has(n)?colors.muted:colors.fg
@@ -552,7 +616,7 @@ canvas.onpointermove=e=>{
  if(point!==target){point=target;draw()}
  canvas.style.cursor=target?'pointer':'grab';tip.hidden=!target
  if(target){
-  tip.textContent=target.label
+  tip.textContent=target.package_name?target.label+' · '+target.tags[1]:target.label
   tip.style.left=Math.max(0,Math.min(x+14,w-tip.offsetWidth-6))+'px'
   tip.style.top=Math.max(0,Math.min(y+18,h-tip.offsetHeight-6))+'px'
  }
@@ -563,8 +627,13 @@ canvas.onpointerup=e=>{
  if(drag&&Math.hypot(e.offsetX-drag.x,e.offsetY-drag.y)<4)visit(pick(e.offsetX,e.offsetY))
  drag=null;canvas.style.cursor='grab'
 }
-$('#near').onclick=()=>{near=true;layout()}
-$('#all').onclick=()=>{near=false;layout()}
+for(const mode of ['packages','all','near'])$('#'+mode).onclick=()=>{
+ scope=mode
+ if(mode==='packages'&&!selected.package_name&&selected!==home){
+  visit([...selected.neighbors].find(n=>n.package_name)||home)
+ }
+ layout()
+}
 $('#depth').onclick=()=>{depth=!depth;$('#depth').setAttribute('aria-pressed',depth);fit()}
 $('#light').onclick=()=>{const el=document.documentElement;el.dataset.theme=el.dataset.theme==='light'?'dark':'light';theme();draw()}
 $('#fit').onclick=fit

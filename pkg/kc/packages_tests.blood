@@ -1,0 +1,102 @@
+namespace kc
+
+priv fn source_file(path: str, body: str) -> File {
+    assess(fixture(path, A), std.bytes.of_str(body))
+}
+
+priv fn get_page(pages: Vec<Page>, id: str) -> Page fails { NotFound } {
+    for p in pages { if p.id == id { return p.clone() } }
+    fail NotFound {}
+}
+
+test "declared packages own nested files and guide evidence independently of their directory names" {
+    let manifest = Manifest { revision: A, files: [
+        source_file("repo/workspace.blood", "Workspace { members: [\"lib/*\", \"app\", \"app/support\"] }"),
+        source_file("repo/lib/core/package.blood", "Package { name: \"shared\" }"),
+        source_file("repo/lib/testing/package.blood", "Package { name: \"fake\" }"),
+        source_file("repo/app/package.blood", "Package { name: \"client\", deps: [Dep { name: \"shared\" }], test_deps: [Dep { name: \"fake\" }] }"),
+        source_file("repo/app/support/package.blood", "Package { name: \"support\" }"),
+        source_file("repo/app/support/src/a.ts", "export const a=1"),
+        source_file("repo/app/ship/course.blood", "namespace flight\npub fn run() {}")
+    ] }
+    let questions = question()
+    let evidence = questions.values_view_mut()
+    evidence[0].sources[0].path = "repo/app/support/src/a.ts"
+    let pages = compile_catalog(manifest, questions, "repo:")?.pages
+    validate(pages)?
+    let hub = get_page(pages, "wiki/entities/repo_app.md")?
+    assert hub.title == "client"
+    assert hub.body.contains("## Namespaces")
+    assert hub.body.contains("[flight")
+    assert hub.links.contains("wiki/sources/repo_app_ship-1.md")
+    assert !hub.links.contains("wiki/sources/repo_app_support_src-1.md")
+    assert get_page(pages, "wiki/concepts/record.md")?.links.contains("wiki/entities/repo_app_support.md")
+    assert hub.body.contains("## Test dependencies")
+    assert hub.links.contains("wiki/entities/repo_lib_core.md")
+    assert hub.links.contains("wiki/entities/repo_lib_testing.md")
+    assert hub.relation("wiki/entities/repo_lib_core.md") == .Dependency
+    assert hub.relation("wiki/entities/repo_lib_testing.md") == .Test
+    let graph = std.json.decode<Graph>(graph(pages, "__GRAPH_JSON_PAYLOAD__", A))?
+    let deps = [edge.target.clone() for edge in graph.edges if edge.relation == "dependency"]
+    let tests = [edge.target.clone() for edge in graph.edges if edge.relation == "test"]
+    assert deps == ["wiki/entities/repo_lib_core.md"] && tests == ["wiki/entities/repo_lib_testing.md"]
+}
+
+test "root packages resolve paths and unambiguous names only within the declaring workspace" {
+    let manifest = Manifest { revision: A, files: [
+        source_file("workspace.blood", "Workspace { members: [\".\", \"lib/**\"] }"),
+        source_file("package.blood", """
+            Package { name: "app", deps: [
+                Dep { name: "a" }, Dep { name: "b" }, Dep { name: "c" }, Dep { name: "d" },
+                Dep { name: "remote", source: .Blood }, Dep { name: "alias", source: .Path { path: "lib/one" } }
+            ] }
+            """),
+        source_file("lib/one/package.blood", "Package { name: \"a\" }"),
+        source_file("lib/two/package.blood", "Package { name: \"a\" }"),
+        source_file("lib/inner/workspace.blood", "Workspace { members: [\"b\"] }"),
+        source_file("lib/inner/b/package.blood", "Package { name: \"b\" }"),
+        source_file("lib/.hidden/c/package.blood", "Package { name: \"c\" }"),
+        source_file("lib/src/d/package.blood", "Package { name: \"d\" }"),
+        source_file("lib/remote/package.blood", "Package { name: \"remote\" }")
+    ] }
+    let pages = compile_catalog(manifest, Map.new(), "repo:")?.pages
+    validate(pages)?
+    let hub = get_page(pages, hub_id("."))?
+    assert hub.body.contains("/$A/package.blood")
+    assert hub.body.contains("a · unresolved") && hub.body.contains("b · unresolved")
+    let .Some(info) = hub.package_info else { assert false; return }
+    assert info.deps == [hub_id("lib/src/d"), hub_id("lib/one")]
+}
+
+test "Blood references stay inside the owning package with no six link cutoff" {
+    let files: Vec<File> = [
+        source_file("app/package.blood", "Package { name: \"app\" }"),
+        source_file("other/package.blood", "Package { name: \"other\" }"),
+        source_file("other/lib/peer.blood", "namespace peer0\npub fn run() {}"),
+        source_file("other/lib/alien.blood", "namespace alien\npub fn run() {}")
+    ]
+    let body = "namespace home\nfn go() { alien.run()\n"
+    for i in 0..8 {
+        files.push(source_file("app/n$i/peer.blood", "namespace peer$i\npub fn run() {}"))
+        body.push("peer$i.run()\n")
+    }
+    body.push("}")
+    files.push(source_file("app/home.blood", body))
+    let pages = compile_catalog(Manifest { revision: A, files }, Map.new(), "repo:")?.pages
+    let home = get_page(pages, "wiki/sources/app-1.md")?
+    for i in 0..8 { assert home.links.contains("wiki/sources/app_n$i-1.md") }
+    assert !home.links.contains("wiki/sources/other_lib-1.md")
+}
+
+test "binary directories keep every path across consecutive larger pages" {
+    let files = [metadata(fixture("art/$i.png", A), "binary") for i in 0..513]
+    let pages = compile_catalog(Manifest { revision: A, files }, Map.new(), "repo:")?.pages
+    assert get_page(pages, "wiki/sources/art-1.md")?.body.contains("511.png")
+    assert get_page(pages, "wiki/sources/art-2.md")?.body.contains("512.png")
+    assert get_page(pages, hub_id("art"))?.links.len() == 3
+}
+
+test "the reader can still decode history and older snapshots without package metadata" {
+    let text = "{\"id\":\"wiki/history/a.md\",\"title\":\"a\",\"tags\":\"history\",\"aliases\":\"\",\"headings\":\"\",\"body\":\"A\",\"links\":[]}"
+    assert std.json.decode<Page>(text)?.title == "a"
+}

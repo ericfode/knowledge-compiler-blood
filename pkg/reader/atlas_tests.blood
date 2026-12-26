@@ -1,12 +1,43 @@
 namespace reader
 
+test "package view keeps both directions of a test cycle and drills into owned source pages" {
+    let pages = fixture().pages.clone()
+    let client = pages[0].id.clone()
+    let lib = "wiki/entities/shared.md"
+    pages[0].package_info = .Some(kc.PackageInfo { name: "plans", deps: [lib.clone()] })
+    pages[0].links.push(lib.clone())
+    pages.push(kc.Page { id: lib, title: "Shared", aliases: "", tags: "component\nshared", headings: "", body: "# Shared",
+        links: [client.clone()], package_info: .Some(kc.PackageInfo { name: "shared", test_deps: [client] }) })
+    let s = Library.new(move pages, sample_snapshot(), 4, 0)
+    let size = ui.Size { w: 800.0, h: 600.0 }
+    s.update(.Graph(.Toggle))
+    let packages = s.map.project(s.network, s.current, size)
+    assert s.map.scope == .Packages && packages.shown.len() == 2
+    assert packages.dots[0].x < packages.dots[4].x
+    assert packages.links.len() == 2
+    assert packages.links[0].a == 0 && packages.links[0].relation == .Dependency
+    assert packages.links[1].a == 4 && packages.links[1].relation == .Test
+    assert s.network.nodes[4].neighbors == [0]
+    s.update(.Pick(0))
+    s.update(.Graph(.Scope(.Linked)))
+    let linked = s.map.project(s.network, s.current, size)
+    assert linked.shown == [0, 2, 4] && linked.links.len() == 3
+    s.update(.Graph(.Scope(.All)))
+    assert s.map.project(s.network, s.current, size).shown.len() == 5
+    s.update(.Pick(2))
+    s.update(.Graph(.Scope(.Packages)))
+    assert s.current == 0 && s.map.scope == .Packages
+    s.update(.Back)
+    assert s.current == 2 && s.map.scope == .Linked
+}
+
 test "linked view centers the current page and includes links in both directions" {
     let s = fixture()
     let size = ui.Size { w: 800.0, h: 600.0 }
     s.update(.Graph(.Toggle))
     let all = s.map.project(s.network, s.current, size)
     assert all.shown == [0, 1, 2, 3] && all.links.len() == 1
-    s.update(.Graph(.Scope(true)))
+    s.update(.Graph(.Scope(.Linked)))
     let alone = s.map.project(s.network, s.current, size)
     assert alone.shown == [1] && alone.links.is_empty()
     assert alone.pick([], 400.0, 300.0) == .Some(1)
@@ -107,7 +138,7 @@ test "a double click opens the original neighbor after Linked swaps two nodes" {
     let s = fixture()
     s.update(.Pick(0))
     s.update(.Graph(.Toggle))
-    s.update(.Graph(.Scope(true)))
+    s.update(.Graph(.Scope(.Linked)))
     let size = ui.Size { w: 860.0, h: 400.0 }
     let b = s.map.project(s.network, s.current, size).dots[2]
     for repeat in [false, true] {
