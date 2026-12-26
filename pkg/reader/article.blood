@@ -25,7 +25,7 @@ fn article(id: str, body: str, web: str, revision: str) -> Vec<Block> {
             let end = plain.find_from(")", mid + 2) ?? plain.len()
             if end < plain.len() {
                 let text = "${plain[0..start]}${plain[start + 1..mid]}${plain[end + 1..plain.len()]}"
-                let target = article_target(id, plain[mid + 2..end], web, revision)
+                let target = article_target(id, plain[mid + 2..end].clone(), web, revision)
                 blocks.push(Block { text: move text, kind: if target.is_some() { .Link } else { kind }, target })
                 continue
             }

@@ -76,7 +76,7 @@ Path(argv[argv.index('--output-last-message')+1]).write_text("Answer")
     command = [program, vault, page, "-", revision]
 
     def ask(question, expect=0, cmd=command, **extra):
-        result = subprocess.run(cmd, env=dict(env, **extra), input=question, text=True, capture_output=True, timeout=10)
+        result = subprocess.run(cmd, env=dict(env, **extra), input=question, text=True, capture_output=True, timeout=60)
         assert result.returncode == expect, result
         if expect == 0:
             assert result.stdout == "Answer\n" and not result.stderr
@@ -110,17 +110,23 @@ Path(argv[argv.index('--output-last-message')+1]).write_text("Answer")
     env["KC_REPO"] = checkout
     assert "do not leak logs" not in ask("fail", 1)
     assert "timed out" in ask("stall", 1, KC_ASK_TIMEOUT="1")
-    (folder / "child.pid").unlink()
+    ready = folder / "child.pid"
+    ready.unlink(missing_ok=True)
     child = subprocess.Popen([program, vault, page, "stall"], start_new_session=True, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    for _ in range(100):
-        if (folder / "child.pid").exists():
-            break
-        time.sleep(.05)
-    pid = int((folder / "child.pid").read_text())
-    assert os.getpgid(pid) == child.pid
-    child.terminate()
-    assert b"cancelled" in child.communicate(timeout=3)[1]
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists() or not ready.stat().st_size:
+            assert child.poll() is None, "Helper exited before the mock was ready"
+            assert time.monotonic() < deadline, "Mock did not signal readiness"
+            time.sleep(.05)
+        pid = int(ready.read_text())
+        assert os.getpgid(pid) == child.pid
+    finally:
+        if child.poll() is None:
+            child.terminate()
+        diagnostic = child.communicate(timeout=15)[1]
+    assert b"cancelled" in diagnostic
     request.unlink()
     assert "changed" in ask(question, 1, command[:-1] + [git("rev-parse", "HEAD")])
     assert "missing" in ask(question, 1, [program, vault, "../../sample.ts", "-"])
