@@ -126,6 +126,10 @@ git init -q -b main "port tool"
 cp upstream/example "port tool/example"
 git -C "port tool" add example
 git -C "port tool" -c commit.gpgsign=false commit -qm example
-"port tool/refresh" "port tool" self HEAD
+"port tool/refresh" "port tool" "port tool/.library" HEAD
+"port tool/refresh" "port tool" "port tool/.library" HEAD | grep '^unchanged '
+printf 'changed' >"port tool/.library/current/diagrams.json"
+"port tool/refresh" "port tool" "port tool/.library" HEAD | grep '^published '
+[[ $(cat "port tool/.library/current/diagrams.json") = "$(git -C 'port tool' rev-parse HEAD)" ]]
 grep '^base ' log | tail -1 | grep -Fx 'base repo: guides 1'
 printf 'Refresh integration tests passed\n'

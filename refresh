@@ -72,7 +72,9 @@ digest() (
     find . ! -path ./.kc-state -type f | sort >"$scratch/files" || return 1
     {
         cat "$scratch/files"
-        git hash-object --no-filters --stdin-paths <"$scratch/files"
+        while IFS= read -r file; do
+            printf '%s/%s\n' "$PWD" "$file"
+        done <"$scratch/files" | git hash-object --no-filters --stdin-paths
     } | git hash-object --stdin
 )
 
