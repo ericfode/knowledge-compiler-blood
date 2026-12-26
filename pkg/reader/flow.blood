@@ -36,12 +36,9 @@ fn flow(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.Th
             }
             let step = p.steps[p.at]
             flow_text(mut v, "caption", step.narration, w, 17.0, ui.FACE_REGULAR, theme.text_primary)
-            let external = s.snapshot.allows(step.target)
-            if external || s.positions.contains(step.target) {
-                let file = std.path.file_name(step.target) ?? "source"
-                let text = if external { "↗   $file" } else { "→   Open related page" }
+            if s.evidence(step) is .Some((text, target)) {
                 flow_text(mut v, "evidence", text, w, 14.0, ui.FACE_MEDIUM, theme.info)
-                v.on_click(Msg.Follow(step.target.clone()))
+                v.on_click(Msg.Follow(move target))
                 v.describe(0u8, text)
             } else if step.target.starts_with("repo:/") {
                 let file = std.path.file_name(step.target) ?? "source"
@@ -50,6 +47,20 @@ fn flow(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.Th
             if p.unavailable { label(mut v, "error", "Voice unavailable. Continuing with captions.", 13.0, ui.FACE_MEDIUM, theme.warning) }
         }
     }
+}
+
+fn Library.evidence(s: Library, step: kc.Step) -> Option<(str, str)> {
+    if s.snapshot.allows(step.target) {
+        let file = std.path.file_name(step.target) ?? "source"
+        return .Some(("↗   $file", step.target.clone()))
+    }
+    let .Some(index) = s.positions.lookup(step.target) else { return .None }
+    if !step.file.is_empty() {
+        if !Shelf.Sources.contains(step.target) || !s.snapshot.allows(step.file) || !s.pages[index].body.contains("](${step.file})") { return .None }
+        let file = std.path.file_name(step.file) ?? "source"
+        return .Some(("→   $file", "${step.target}#${step.file}"))
+    }
+    .Some(("→   ${s.pages[index].title}", step.target.clone()))
 }
 
 fn diagram_range(at: u64, count: u64, room: u64) -> (u64, u64) {

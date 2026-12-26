@@ -53,7 +53,7 @@ priv fn legend(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm_them
             v.spacer("between", .Fixed(12.0), .Fixed(1.0))
             label(mut v, "tests", "┄→   $tests test only", 12.5, ui.FACE_MEDIUM, t.warning)
         } else {
-            for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
+            for k in [Category.Index, Category.Component, Category.Guide, Category.Source, Category.History, Category.Session] {
                 let title = k.name()
                 let dot = v.style(ui.Style { bg: .Some(ink(k.tint(t))), radius: 4.0 })
                 v.rect("dot$title", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
@@ -63,7 +63,7 @@ priv fn legend(c: Camera, p: Projection, mut v: ui.View<Msg>, w: f32, t: bm_them
         }
         v.space()
         let drag = if c.depth { "Drag to rotate" } else { "Drag to pan" }
-        label(mut v, "keys", if w > 620.0 { "$drag    /    Scroll to zoom" } else { drag }, 12.0, ui.FACE_REGULAR, t.text_muted)
+        if w > 660.0 { label(mut v, "keys", if w > 780.0 { "$drag    /    Scroll to zoom" } else { drag }, 12.0, ui.FACE_REGULAR, t.text_muted) }
     }
 }
 
@@ -100,11 +100,11 @@ priv fn graph_footer(s: Library, mut v: ui.View<Msg>, aim: u64, w: f32, t: bm_th
 }
 
 fn Category.name(k: Category) -> str {
-    match k { .Index => "Index", .Component => "Component", .Guide => "Guide", .Source => "Source" }
+    match k { .Index => "Index", .Component => "Component", .Guide => "Guide", .Source => "Source", .History => "History", .Session => "Session" }
 }
 
 fn Category.tint(k: Category, t: bm_theme.ThemeTokens) -> bm_theme.Rgba {
-    match k { .Index => t.warning, .Component => t.info, .Guide => t.accent_hover, .Source => t.success }
+    match k { .Index => t.warning, .Component => t.info, .Guide => t.accent_hover, .Source => t.success, .History => t.accent, .Session => t.warning.lerp(t.accent_hover, 0.38) }
 }
 
 priv fn graph_input(move e: ui.InputEvent, p: Projection, captions: Vec<Caption>) -> ui.Reply<Msg> {

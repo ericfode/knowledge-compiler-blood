@@ -76,7 +76,8 @@ fn titles(s: Library, mut v: ui.View<Msg>, p: Projection, aim: u64, size: ui.Siz
     let order: Vec<u64> = []
     if p.shown.contains(s.current) { order.push(s.current) }
     if aim != s.current && p.shown.contains(aim) { order.push(aim) }
-    for k in [Category.Index, Category.Component, Category.Guide, Category.Source] {
+    for k in [Category.Index, Category.Component, Category.History, Category.Guide, Category.Source, Category.Session] {
+        if s.map.scope != .Linked && k == .Session && s.map.zoom < 3.0 { continue }
         if s.map.scope != .Linked && ((k == .Guide && s.map.zoom < 1.45) || (k == .Source && s.map.zoom < 2.2)) { continue }
         for at in p.shown {
             if at != s.current && at != aim && s.network.nodes[at].kind == k { order.push(at) }

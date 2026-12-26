@@ -42,6 +42,10 @@ summary{cursor:pointer;color:#106360}
 #list{padding:5px 19px}
 .pill{display:inline-block;background:#e5efec;border-radius:4px;color:#19544f;padding:4px 9px;margin:2px 0}
 .examples button{font:12px ui-monospace,monospace;max-width:100%;overflow-wrap:anywhere;margin:3px}
+.activity{margin:10px 0;color:#324b56}
+.prompt{margin:8px 0;padding:12px 16px;border-left:3px solid #c57c30;background:#faf6ed;user-select:all}
+.step{display:inline-block;font-size:13px;padding:6px 8px;margin:4px 0;max-width:100%;text-align:left}
+.file{display:block;color:#106360;font:13px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}
 footer{margin-top:14px}
 @media(max-width:670px){article{grid-template-columns:1fr;gap:4px}.tabs button{padding:6px}.numbers{gap:13px}#days{gap:1px}#days button{gap:0;padding:0}.board{padding:12px}}
 </style>
@@ -64,6 +68,52 @@ function node(parent,tag,text,cls){const el=document.createElement(tag);el.textC
 function button(parent,title,click,pressed){const b=node(parent,"button",title);b.onclick=click;if(pressed!==undefined)b.setAttribute("aria-pressed",pressed);return b}
 const fmt=n=>n.toLocaleString("en-US")
 const roots=new Set(d.sessions.filter(s=>s.coverage==="actions").map(s=>s.root))
+const byID=new Map(d.sessions.map(s=>[s.id,s]))
+const kind={read:"Read target",edit:"Edit target",command:"Command reference",commit:"Linked commit"}
+function promptBox(parent,text){
+ if(!text)return
+ const box=node(parent,"details","")
+ node(box,"summary","Example prompt · generated")
+ const p=node(box,"p",text,"prompt")
+ const copy=button(box,"Copy prompt",async()=>{
+  try{await navigator.clipboard.writeText(text);copy.textContent="Copied"}
+  catch{const r=document.createRange();r.selectNodeContents(p);window.getSelection().removeAllRanges();window.getSelection().addRange(r);copy.textContent="Selected · press ⌘C or Ctrl+C"}
+ })
+}
+function fileLink(parent,path,text){
+ const url=d.files[path]?.address
+ if(url?.startsWith("https://github.com/")&&url.includes("/"+d.revision+"/")){
+  const a=node(parent,"a",text+" ↗","file");a.href=url;a.rel="noreferrer noopener";a.target="_blank"
+ }else node(parent,"span",text,"file")
+}
+function evidence(right,s){
+ node(right,"p",s.description,"activity")
+ if(s.flow.length){
+  const flow=node(right,"details","")
+  node(flow,"summary",s.coverage==="commit"?"Diagram · linked commits":"Diagram · first appearance of each action")
+  const steps=node(flow,"div",""),caption=node(flow,"div","","minor")
+  s.flow.forEach((v,i)=>{
+   if(i)node(steps,"span"," → ")
+   const step=button(steps,v.title,()=>{
+    for(const b of steps.querySelectorAll("button"))b.setAttribute("aria-pressed",b===step)
+    caption.textContent=v.date
+    if(v.path)fileLink(caption,v.path,kind[v.kind]+" · "+v.path)
+    else node(caption,"span"," · No matching indexed file")
+   },false)
+   step.className="step"
+  })
+  steps.querySelector("button").click()
+ }
+ promptBox(right,s.prompt)
+ if(s.files.length){
+  const list=node(right,"details","")
+  node(list,"summary","File evidence · "+new Set(s.files.map(f=>f.path)).size+" indexed files")
+  list.ontoggle=()=>{
+   if(!list.open||list.children.length>1)return
+   for(const f of s.files)fileLink(list,f.path,`${kind[f.kind]} · ${f.path} × ${f.count}`)
+  }
+ }
+}
 $("name").textContent=document.title=d.project+" / History"
 $("version").textContent=`${d.revision.slice(0,10)} · ${d.generated.slice(0,16).replace("T"," ")} UTC`
 for(const [label,count] of [["mainline commits",d.timeline.length],["session records",d.sessions.length],["roots with actions",roots.size],["sequences",d.patterns.length],["worker groups",d.workers.length]]){
@@ -107,15 +157,19 @@ function render(){
   if(selected?.brief){
    const block=node($("controls"),"div","", "board")
    node(block,"p",selected.brief)
-   node(block,"div","Suggested tools · "+selected.tools.join(" / "),"minor")
+    node(block,"div","Suggested tools · "+selected.tools.join(" / "),"minor")
+    promptBox(block,selected.prompt)
   }
   const label=node($("controls"),"label","Minimum roots ");const input=node(label,"input","")
   input.type="number";input.min=d.minimum;input.max=roots.size||d.minimum;input.value=minimum
   input.onchange=()=>{minimum=Math.max(d.minimum,input.valueAsNumber||0);limit=30;render()}
  }
  const items=workers?d.patterns:sessions?d.sessions.slice().reverse():highlights?d.milestones:d.timeline
- const q=$("find").value.toLowerCase()
- const found=items.filter(x=>(!workers||((!role||role===x.worker)&&x.support>=minimum))&&(!source||x.id.startsWith(source+":"))&&(!filterDate||x.date===filterDate)&&JSON.stringify(x).toLowerCase().includes(q))
+ const q=$("find").value.trim().toLowerCase()
+ const found=items.filter(x=>{
+  if(workers)return (!role||role===x.worker)&&x.support>=minimum&&(x.worker.toLowerCase().includes(q)||x.steps.join(" → ").includes(q.replace(/\s*(?:→|->)\s*/g," → ")))
+  return (!source||x.id.startsWith(source+":"))&&(!filterDate||x.date===filterDate)&&(!q||JSON.stringify(x).toLowerCase().includes(q))
+ })
  if(sessions&&q)found.sort((a,b)=>Number(b.id.toLowerCase()===q)-Number(a.id.toLowerCase()===q))
  node($("controls"),"small",`${fmt(found.length)} results`)
  if(!found.length)node($("list"),"p","No matches in this view. Clear the filter or select another view.")
@@ -129,14 +183,20 @@ function render(){
    x.examples.forEach((id,i)=>{
     const c=x.context[i]
     const line=node(details,"div","")
-    button(line,`${c.date} · ${id}`,()=>show("Sessions",id))
-    node(line,"small",`${c.before||"start"} → [${x.steps.join(" → ")}] → ${c.after||"end"}`)
+     const example=byID.get(id)
+     button(line,`${c.date} · ${example.reference} · ${example.title}`,()=>show("Sessions",id))
+     node(line,"small",`${c.before||"start"} → [${x.steps.join(" → ")}] → ${c.after||"end"}`)
+     node(line,"p",example.description)
    })
   }else{
    node(left,"strong",x.date);node(left,"div",sessions?x.coverage:x.sha.slice(0,10),"minor")
    if(sessions){
-    node(right,"strong",x.id)
-    if(x.root!==x.id)node(right,"div","Parent task · "+x.root,"minor")
+    node(right,"strong",x.title)
+    node(right,"div",x.id,"minor")
+    if(x.reference)node(left,"div",x.reference,"minor")
+    if(x.root!==x.id)button(right,"Parent task · "+x.root,()=>show("Sessions",x.root)).className="step"
+    evidence(right,x)
+    for(const name of x.workers)button(right,name,()=>{role=name;minimum=d.minimum;show("Workers")}).className="step"
     node(right,"div",Object.entries(x.actions).sort((a,b)=>b[1]-a[1]).map(([key,n])=>`${key} × ${n}`).join("  ·  "),"minor")
     if(x.links.length)node(right,"div","Commit references · "+x.links.map(c=>c.slice(0,10)).join(" "),"minor")
    }else{
@@ -146,7 +206,7 @@ function render(){
   }
  }
  $("more").hidden=found.length<=limit
- $("note").textContent=workers?"Select a proposed role to see its recurring sequences. Counts use distinct roots and can overlap. Examples identify recorded attempts.":sessions?"Actions count consecutive runs. Commit-only dates show the first linked commit. Metadata records have no classified actions.":"Mainline history follows Git’s first parent. Session activity on the same date does not establish authorship or deployment."
+ $("note").textContent=workers?"Select a proposed role to see its recurring sequences. Counts use distinct roots and can overlap. Examples identify recorded attempts.":sessions?"Search the session number in the matching native library. Tool targets describe attempts. Command paths are inferred. Linked commits use Git trailers. File links open the indexed revision. Counts group consecutive actions. Example prompts are generated locally.":"Mainline history follows Git’s first parent. Session activity on the same date does not establish authorship or deployment."
 }
 $("more").onclick=()=>{limit+=50;render()};$("find").oninput=()=>{limit=30;render()}
 const sources=new Map()
