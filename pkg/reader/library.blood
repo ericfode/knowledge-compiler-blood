@@ -267,7 +267,7 @@ priv fn Library.display(mut s: Library, at: u64) {
     let page = s.pages[at]
     s.blocks = article(page.id, page.body, s.snapshot)
     s.open_idea()
-    if Shelf.Sources.contains(page.id) {
+    if Shelf.Sources.contains(page.id) || Shelf.Guides.contains(page.id) {
         let nearby = s.network.nodes[at].neighbors
         let history = [i for i in nearby if Shelf.History.contains(s.pages[i].id)]
         if history.is_empty() { return }

@@ -178,6 +178,17 @@ def reader_pages(data):
     def file_pages(entries):
         return [sources[f["path"]]["page"] for f in entries]
 
+    def citations(entries):
+        related = {}
+        for f in entries:
+            for guide in sources[f["path"]].get("guides", []):
+                key = guide["page"]
+                label = f"{KINDS[f['kind']]} · {clean(f['path'])}:{guide['first']}–{guide['last']}"
+                related.setdefault(key, f"[{clean(guide['title'])}   ·   {label}](../../{key})")
+                if len(related) == 3:
+                    return related
+        return related
+
     overview = [
         f"{len(data['timeline']):,} mainline commits  ·  {len(data['sessions']):,} session records  ·  {len(roots):,} independent tasks with actions",
         "[Recurring processes and proposed workers](workers.md)",
@@ -266,6 +277,9 @@ def reader_pages(data):
             lines.append("Parent task: " + session_link(session["root"]))
             links.append(keys[session["root"]])
         lines.extend(["## Example prompt · generated", clean(session["prompt"])])
+        if related := citations(files):
+            lines.extend(["## Diagrams citing the same files", *related.values()])
+            links.extend(related)
         if files:
             lines.extend(["## File evidence",
                           "Read and edit targets come from tool fields. Command references are inferred. Git links show files changed by a cited commit.",

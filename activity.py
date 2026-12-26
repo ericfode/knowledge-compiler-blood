@@ -31,6 +31,11 @@ def catalog(vault, summary):
             files[path] = dict(page=page["id"], address=address)
     if len(files) != summary["entries"]:
         raise ValueError("Source catalog does not match the indexed entries")
+    titles = {p["id"]: p["title"] for p in pages if p["id"].startswith("wiki/concepts/")}
+    for key, refs in json.loads((vault / "sources.json").read_text()).items():
+        for ref in refs:
+            source = files[ref["path"]]
+            source.setdefault("guides", []).append(dict(page=key, title=titles[key], first=ref["first"], last=ref["last"]))
     return files
 
 

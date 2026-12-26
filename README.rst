@@ -128,7 +128,10 @@ deployments require separate evidence.
 sessions around a page. Select a file reference in a session or a diagram
 to open its source catalog. With GitHub links enabled the reader brings
 the matching file to the top before offering the external link.
-Source pages link back to recent sessions. A catalog may cover several
+When guides cite files in the session, the session links to up to three
+of those diagrams with the ranges cited by the guides. The match is at
+file level; it does not say which lines the session used.
+Source and guide pages link back to recent sessions. A catalog may cover several
 files; the session page names the specific paths. A read or edit target
 comes from a structured tool field or patch header. Command references
 are inferred from literal arguments to recognized commands. Linked commit

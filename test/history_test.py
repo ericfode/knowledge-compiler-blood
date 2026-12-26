@@ -13,8 +13,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from activity import describe, prompt
-from history import compile_history, publish, root
+from activity import catalog, describe, prompt
+from history import compile_history, publish, reader_pages, root
 from sessions import Record, Sources, action, antigravity_path, fields, pages
 
 
@@ -116,6 +116,17 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("Which behavior does test/orders.test.ts check?", prompt(session, None, "Example", {}))
         entries.pop(0)
         self.assertNotIn("proposed changes", prompt(session, None, "Example", {}))
+
+    def test_guides_match_the_cited_file_even_when_a_catalog_groups_several_files(self):
+        key = "wiki/concepts/example.md"
+        pages = [dict(id="wiki/sources/src.md", body="## [a](repo:/blob/r/a.ts)\n## [b](repo:/blob/r/b.ts)"),
+                 dict(id=key, title="How is B used?")]
+        refs = {key: [dict(path="b.ts", first=2, last=4)]}
+        (self.home / "pages.json").write_text(json.dumps(pages))
+        (self.home / "sources.json").write_text(json.dumps(refs))
+        files = catalog(self.home, dict(revision="r", web="repo:", entries=2))
+        self.assertNotIn("guides", files["a.ts"])
+        self.assertEqual(files["b.ts"]["guides"], [dict(page=key, title="How is B used?", first=2, last=4)])
 
     def test_antigravity_recovers_only_the_structured_local_target(self):
         def field(number, data):
@@ -274,6 +285,12 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(steps[1]["title"], "Run tests")
         for key, diagram in supplement["diagrams"].items():
             self.assertTrue(all(s["target"] in docs[key]["links"] for s in diagram["steps"]))
+        guide = dict(page="wiki/concepts/check.md", title="What happens?", first=5, last=7)
+        data["files"]["index.ts"]["guides"] = [guide, guide]
+        linked = next(p for p in reader_pages(data)["pages"] if p["id"] == case["id"])
+        self.assertIn(guide["page"], linked["links"])
+        self.assertEqual(linked["body"].count("What happens?"), 1)
+        self.assertIn("Edit target · index.ts:5–7", linked["body"])
         bad = out / "evidence.json"
         bad.write_text(json.dumps(dict(revision="0" * 40, minimum=3, roles=[], sessions=[])))
         result = subprocess.run([ROOT / "bin/kc", "processes", vault, bad], capture_output=True)
