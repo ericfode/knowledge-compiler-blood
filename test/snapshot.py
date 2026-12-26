@@ -26,6 +26,13 @@ diagrams = json.loads((vault / "diagrams.json").read_text())
 assert graph["diagrams"] == diagrams and set(diagrams) == set(pages)
 for page, d in diagrams.items():
     assert d["steps"]
+    if d.get("kind"):
+        assert d["kind"] in {"flow", "loop", "branch"} and len(d["steps"]) == 4
+        assert d["topic"] and d["summary"] and d["guide"].startswith("wiki/concepts/")
+        assert d == diagrams[d["guide"]]
+        assert all(s["operation"] in graph["icons"] for s in d["steps"])
+        if d["kind"] == "branch":
+            assert d["steps"][1]["title"].endswith("?")
     for step in d["steps"]:
         assert step["narration"].strip()
         if page.startswith("wiki/concepts/"):

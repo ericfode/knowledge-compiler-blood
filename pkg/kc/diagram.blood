@@ -5,12 +5,17 @@ pub struct Step {
     pub title: str
     pub narration: str
     pub target: str
+    pub operation: str = ""
 }
 
 @derive(std.Json)
 pub struct Diagram {
     pub title: str
     pub steps: Vec<Step>
+    pub kind: str = ""
+    pub topic: str = ""
+    pub summary: str = ""
+    pub guide: str = ""
 }
 
 @derive(std.Json)
@@ -18,6 +23,7 @@ priv struct Cue {
     priv title: str
     priv narration: str
     priv source: u64
+    priv operation: str = ""
 }
 
 priv fn sequence(guide: Guide, revision: str, web: str) -> Diagram fails { Invalid } {
@@ -28,7 +34,7 @@ priv fn sequence(guide: Guide, revision: str, web: str) -> Diagram fails { Inval
         }
         let ref = guide.sources[item.source - 1]
         diagram.steps.push(Step {
-            title: item.title.clone(), narration: item.narration.clone(),
+            title: item.title.clone(), narration: item.narration.clone(), operation: item.operation.clone(),
             target: "$web/blob/$revision/${url_path(ref.path)}#L${ref.first}-L${ref.last}"
         })
     }
@@ -108,11 +114,26 @@ priv fn spoken(name: str) -> str {
 }
 
 priv fn validate_diagrams(diagrams: Map<str, Diagram>, pages: Vec<Page>, revision: str, web: str) fails { Invalid } {
+    let icons = operation_icons()
     if diagrams.len() != pages.len() { fail Invalid { reason: "Diagram count differs from page count" } }
     for page in pages {
         let .Some(diagram) = diagrams.get_view(page.id) else { fail Invalid { reason: "Missing diagram for ${page.id}" } }
         if diagram.steps.is_empty() { fail Invalid { reason: "Empty diagram for ${page.id}" } }
+        if !diagram.kind.is_empty() {
+            if !diagram.guide.starts_with("wiki/concepts/") || diagram.steps.len() != 4 ||
+                diagram.topic.trim_view().is_empty() || diagram.summary.trim_view().is_empty() ||
+                (diagram.kind != "branch" && diagram.kind != "flow" && diagram.kind != "loop") {
+                fail Invalid { reason: "Invalid semantic diagram for ${page.id}" }
+            }
+            let .Some(original) = diagrams.get_view(diagram.guide) else { fail Invalid { reason: "Missing idea ${diagram.guide}" } }
+            if original.guide != diagram.guide || std.json.encode(original) != std.json.encode(diagram) {
+                fail Invalid { reason: "Inconsistent diagram for ${page.id}" }
+            }
+        }
         for step in diagram.steps {
+            if !diagram.kind.is_empty() && !icons.contains(step.operation) {
+                fail Invalid { reason: "Unknown operation ${step.operation} in ${diagram.guide}" }
+            }
             let target = step.target
             if !diagrams.contains(target) && !target.starts_with("$web/blob/$revision/") && !target.starts_with("$web/tree/$revision/") {
                 fail Invalid { reason: "Missing diagram target $target" }

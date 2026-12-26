@@ -132,6 +132,10 @@ priv fn lint(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malform
     for page in pages {
         let refs = sources.get(page.id) ?? []
         if page.id.starts_with("wiki/concepts/") && refs.is_empty() { fail Invalid { reason: "Guide without evidence" } }
+        if page.id.starts_with("wiki/concepts/") {
+            let .Some(diagram) = diagrams.get_view(page.id) else { fail Invalid { reason: "Missing diagram for ${page.id}" } }
+            validate_idea_evidence(diagram, refs, manifest.revision, summary.web)?
+        }
         for source in refs {
             let .Some(i) = paths.lookup(source.path) else { fail Invalid { reason: "Missing source ${source.path}" } }
             let item = manifest.files[i]

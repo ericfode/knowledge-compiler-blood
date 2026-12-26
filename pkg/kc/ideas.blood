@@ -1,0 +1,26 @@
+namespace kc
+
+priv fn share_ideas(guides: Map<str,Guide>, mut diagrams: Map<str,Diagram>) fails { Invalid } {
+    for name in guides.keys_view() {
+        let .Some(guide) = guides.get_view(name) else { continue }
+        if guide.kind.is_empty() { continue }
+        let id = "wiki/concepts/$name.md"
+        let .Some(idea) = diagrams.get_cloned(id) else { continue }
+        for target in guide.covers.view_of() {
+            if target.starts_with("wiki/concepts/") { fail Invalid { reason: "A diagram cannot cover another guide" } }
+            let .Some(existing) = diagrams.get_view(target) else { continue }
+            if !existing.kind.is_empty() { fail Invalid { reason: "Conflicting diagrams for $target" } }
+            diagrams.insert(target.clone(), idea.clone())
+        }
+    }
+}
+
+priv fn validate_idea_evidence(diagram: Diagram, refs: Vec<Source>, revision: str, web: str) fails { Invalid } {
+    if diagram.kind.is_empty() { return }
+    for step in diagram.steps {
+        let cited = for ref in refs {
+            if step.target == "$web/blob/$revision/${url_path(ref.path)}#L${ref.first}-L${ref.last}" { break true }
+        } else { false }
+        if !cited { fail Invalid { reason: "Uncited explanation in ${diagram.guide}" } }
+    }
+}

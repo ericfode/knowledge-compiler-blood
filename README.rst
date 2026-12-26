@@ -140,13 +140,54 @@ are omitted from the dependency map.
 The full graph connects guides, components, source pages and the repository
 index. A source page groups up to 32 files in a directory, or up to 512
 when the entire directory is binary. Blood source links use unambiguous
-namespace references and qualified calls within the same package. A diagram
-samples calls when available and otherwise describes files. The compiler
+namespace references and qualified calls within the same package. Pages
+without an explanation keep their call or file overview. The compiler
 uses declarations, imports, test names and lexical call sites to describe
 code without depending on comments. Blood and TypeScript/JavaScript get
 call extraction. Dynamic calls, overloads and receiver types can be missed
 or ambiguous. A link does not establish that a call ran or a test passed.
 Binary files, symlinks and submodule pointers are indexed as metadata.
+
+AI diagrams
+-----------
+
+Each diagram explains a decision, a sequence of events or a feedback loop.
+Read the shape and color for the role. A blue circle introduces a signal,
+a gold diamond asks a question or states a rule, a mint square shows the
+action or yes branch and a violet ring shows the effect or no branch.
+The second symbol names the specific operation. For example, a broadcast
+means ``emitEvent``, a paper plane means ``sendCommand`` and a lightning
+bolt means ``wakePlan``. These names describe behavior and can differ from
+the spelling in the source. Search for an operation to select its step.
+Choose the citation to inspect the lines behind it.
+
+The following example uses the signed-in Codex CLI. It sends the question,
+page title, operation list and up to four excerpts of up to 80 lines each.
+Use it only with code you can share. Ordinary refreshes never call a model.
+
+.. code-block:: bash
+
+    ./library --local diagram index.md "What happens if two orders need the same stock?"
+    ./library --offline graph
+
+To use diagrams authored by an agent with access to the source, run
+``./library --offline import-diagrams batch.json``. Supply an object with
+the full commit ID in ``revision`` and an array of ``ideas``. Each idea
+has a lowercase slug ``id``, ``title``, ``summary``, ``topic``, ``kind``
+(``flow``, ``loop`` or ``branch``), a list of page IDs in ``covers`` and
+four ``steps`` in reading order. Each step is an array of title, narration,
+repository path, first line, last line and operation. Use one-based
+inclusive ranges of up to 55 lines and an operation from ``bin/kc icons``.
+For a branch the second step asks a yes/no question. The remaining steps
+give the yes and no outcomes respectively.
+
+The launcher saves the validated diagrams and source pins in
+``KC_OUT/ideas.json``. Several pages can share one explanation. Assigning
+a page to a new idea replaces its previous assignment. Include ``index.md``
+to select a starting diagram for the HTML viewer. A changed source blob
+withholds the affected guide on refresh. Check the explanation against the
+code again before regenerating it. A valid citation alone cannot establish
+that the interpretation is correct.
 
 Guides and narration
 --------------------

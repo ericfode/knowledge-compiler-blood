@@ -149,7 +149,7 @@ def invoke(prompt):
         text = answer.read_text(encoding="utf-8").strip()
         if not text:
             raise SystemExit("Codex returned an empty answer.")
-        print(text)
+        return text
 
 
 def main():
@@ -162,7 +162,7 @@ def main():
     page = read_snapshot(Path(folder), page_id, expected[0] if expected else None, question)
     if SECRET.search(question) or SECRET.search(page["text"]):
         raise SystemExit("The question or page may contain credentials. Nothing was sent.")
-    invoke(INSTRUCTIONS + json.dumps({"question": question, "snapshot": page}, ensure_ascii=False))
+    print(invoke(INSTRUCTIONS + json.dumps({"question": question, "snapshot": page}, ensure_ascii=False)))
 
 
 if __name__ == "__main__":

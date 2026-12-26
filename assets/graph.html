@@ -7,8 +7,8 @@
 <style>
 __BLOODMAGIC_STYLES__
 *{box-sizing:border-box}
-:root{color-scheme:dark;--mono:ui-monospace,"SF Mono",Menlo,monospace}
-:root[data-theme=light]{color-scheme:light}
+:root{color-scheme:dark;--mono:ui-monospace,"SF Mono",Menlo,monospace;--signal:#79b8ff;--rule-color:#ffc66d;--action:#62d9c4;--effect:#bd9cff}
+:root[data-theme=light]{color-scheme:light;--signal:#175fc8;--rule-color:#915300;--action:#007666;--effect:#693ac1}
 body{margin:0;color:var(--fg);background:var(--bg);font:14px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
 button,input{font:inherit;color:inherit;background:none;border:none}
 button,a[href]{cursor:pointer}
@@ -35,6 +35,7 @@ kbd{border:1px solid var(--line);padding:2px 5px;font:11px var(--mono)}
 #results button{border-bottom:1px solid var(--line);text-align:left;width:100%;display:block;padding:13px 16px;height:auto;white-space:normal;overflow-wrap:anywhere}
 #results button.active{background:var(--hover);box-shadow:inset 3px 0 var(--accent)}
 #results small{margin:0 0 4px;padding:0;border:0;display:block}
+#results small code{text-transform:none;letter-spacing:0}
 main{display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,35vw,680px);flex:1;min-height:0}
 #map{position:relative;min-height:0;overflow:hidden;isolation:isolate;container-type:inline-size}
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
@@ -56,6 +57,21 @@ aside{background:var(--panel);border-left:1px solid var(--line);display:flex;fle
 nav{flex-shrink:0;padding:11px var(--pad);border-bottom:1px solid var(--line)}
 nav .eyebrow{margin-right:auto;color:var(--accent)}
 nav button{width:32px;height:30px}
+#panels{display:flex;margin-right:auto;gap:4px}
+#panels button{width:auto;font-weight:550}
+#ideas{display:flex;flex-direction:column;min-height:0}
+#filter{margin:14px var(--pad) 9px;position:relative;color:var(--muted)}
+#filter input{background:var(--bg);padding:9px 10px 9px 36px;line-height:18px;border:1px solid var(--line);border-radius:var(--radius)}
+#filter input:focus{border-color:var(--focus)}
+#filter svg{position:absolute;left:12px;top:11px}
+#topics{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:0 var(--pad) 36px}
+#topics h2{display:flex;align-items:center;gap:6px;position:sticky;top:0;background:var(--panel);padding:14px 0 9px;margin:0;z-index:1;color:var(--muted)}
+#topics h2 span{margin-left:auto}
+#topics a{display:flex;align-items:center;gap:12px;padding:12px 10px;border-top:1px solid var(--line);line-height:1.36;color:var(--body);overflow-wrap:anywhere}
+#topics a svg{width:19px;height:19px;color:var(--muted)}
+#topics a:hover,#topics a[aria-current]{background:var(--hover);color:var(--fg);text-decoration:none}
+#topics a[aria-current]{box-shadow:inset 3px 0 var(--accent);font-weight:550}
+#topics a[aria-current] svg{color:var(--accent)}
 article{padding:var(--pad) clamp(22px,2.2vw,44px) 45px;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin;line-height:1.65;color:var(--body);font-size:15px}
 h1{font-weight:600;font-size:clamp(23px,2.1vw,34px);color:var(--fg);letter-spacing:-.035em;margin:2px 0 18px;line-height:1.16}
 h2{font-size:16px;font-weight:600;letter-spacing:-.2px;margin:28px 0 10px;color:var(--fg)}
@@ -148,6 +164,70 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 }
 @media(max-width:365px){#caption strong{font-size:12px}.controls button{padding:0 5px}#transport #play{min-width:54px}}
 @media(max-height:560px){#map.walk{height:100%}#player h2{font-size:15px}#player .eyebrow{display:none}#player{inset:10px;gap:8px}}
+#map.meaning #player{gap:clamp(8px,1.7cqw,16px)}
+#map.meaning .heading{padding-right:0}
+#map.meaning .heading :is(h2,.eyebrow){margin-right:114px}
+#flow-kind{overflow-wrap:anywhere}
+#lesson{font-size:clamp(14px,1.9cqw,18px);max-width:75ch;line-height:1.45;margin:8px 0 0;color:var(--body);overflow-wrap:anywhere}
+#chart{display:contents}
+#routes{display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;stroke-width:1.8}
+.meaning #trace{display:none}
+.meaning #scene{display:flex;flex-direction:column;gap:12px;align-items:stretch;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.meaning #chart{position:relative;display:flex;justify-content:center;align-items:center;flex:1 0 auto;padding:5px}
+.meaning #routes{display:block}
+.meaning #scene #steps{display:grid;width:min(100%,900px);height:auto;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(80px,auto);gap:clamp(30px,5.4cqw,54px) clamp(36px,8cqw,98px);padding:0;overflow:visible}
+.meaning #scene #steps.branch{grid-auto-rows:minmax(66px,auto);gap:clamp(22px,3.6cqw,38px) clamp(14px,3.6cqw,48px)}
+.meaning #steps.branch li:nth-child(-n+2){grid-column:1/-1;justify-self:center;width:min(88%,440px)}
+.meaning #steps:not(.branch) li:nth-child(3){grid-area:2/2}
+.meaning #steps li{padding:0;min-width:0;align-items:stretch}
+.meaning #steps li:before,.meaning #steps li:after{display:none}
+.meaning #steps button{display:flex;flex-wrap:wrap;align-content:center;gap:4px 12px;padding:clamp(9px,1.5cqw,17px) clamp(12px,2.2cqw,24px);font-weight:550;background:var(--panel);border:1px solid color-mix(in srgb,var(--role) 30%,var(--line));border-radius:5px;color:var(--fg)}
+.meaning #steps button:hover,.meaning #steps [aria-current=step]{border-color:var(--role);background:color-mix(in srgb,var(--role) 10%,var(--panel))}
+.meaning #steps [aria-current=step]{box-shadow:0 0 0 3px color-mix(in srgb,var(--role) 13%,transparent)}
+.meaning #steps small{display:inline-flex;align-items:center;gap:8px;color:var(--role);font:600 11px/1.2 var(--mono);letter-spacing:.095em;text-transform:uppercase}
+.operation{display:inline-flex;align-items:center;gap:6px;background:none;padding:0 0 0 11px;border-left:1px solid var(--line);color:var(--fg);font:500 12px/1.2 var(--mono);letter-spacing:0;text-transform:none;max-width:100%;overflow-wrap:anywhere}
+.operation svg{color:var(--role);width:21px;height:21px;stroke-width:1.8}
+.meaning #steps i{display:block;width:11px;height:11px;background:var(--role)}
+.meaning #steps li:nth-child(1) i{border-radius:50%}
+.meaning #steps li:nth-child(2) i{width:10px;height:10px;transform:rotate(45deg)}
+.meaning #steps li:nth-child(4) i{border:2px solid var(--role);border-radius:50%;background:none;outline:1px solid var(--role);outline-offset:2px;transform:scale(.8)}
+.meaning #steps button span{display:block;flex-basis:100%;padding:0;background:none;outline:0;text-wrap:balance;font-size:clamp(14px,2.1cqw,19px);line-height:1.27;letter-spacing:-.016em}
+.meaning #detail{display:grid;grid-template-columns:fit-content(70%) minmax(0,1fr);gap:8px;align-items:center;align-content:start;flex:none;max-height:none;border-left-color:var(--role);padding:clamp(12px,1.9cqw,20px)}
+.meaning #counter{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;color:var(--role)}
+.meaning #detail h3{display:none}
+.meaning #evidence{grid-area:1/2;justify-self:end;max-width:100%;padding:0;border:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.meaning #narration{grid-column:1/-1;margin:0;min-height:3em;line-height:1.5}
+.meaning #progress{background:var(--role)}
+@media(max-height:760px){
+ #map.meaning #player{gap:10px;inset:16px}
+ #map.meaning #player h2{font-size:clamp(19px,3cqw,25px)}
+ #lesson{font-size:14px;margin-top:5px}
+ .meaning #steps button{padding:9px 13px}
+ .meaning #steps button span{font-size:clamp(14px,1.9cqw,16px)}
+ .meaning #scene #steps.branch{row-gap:24px}
+ .meaning #narration{font-size:14px}
+ .meaning #detail{padding:12px 16px}
+ .meaning #transport{padding:4px}
+}
+@media(max-width:830px){
+ #map.meaning{height:min(77%,730px)}
+ #ideas{--pad:15px}
+ #filter{margin-block:8px 0}
+}
+@container(max-width:570px){
+ #map.meaning .heading :is(h2,.eyebrow){margin-right:68px}
+ .meaning #scene #steps{column-gap:27px}
+ .meaning #scene #steps.branch{row-gap:22px}
+ .meaning #steps button{padding:9px 10px;column-gap:8px}
+ .meaning #steps button span{font-size:13px}
+ .operation{padding:0;border:0;font-size:11px;gap:4px}
+ .operation svg{width:18px;height:18px}
+ #lesson{font-size:13px;line-height:1.35}
+ .meaning #detail{padding:10px}
+ .meaning #evidence,.meaning #counter{font-size:11px;letter-spacing:0}
+}
+@media(max-height:560px){#lesson{display:none}}
+@media(max-height:560px) and (max-width:830px){#map.meaning{height:calc(100% - 42px)}}
 </style>
 <header>
 <button id="home" title="Repository overview"><svg viewBox="0 0 30 34"><path d="M2 10 15 2l13 8L15 18Z M2 17l13 8 13-8 M2 24l13 8 13-8"/></svg>Blood Library</button>
@@ -168,10 +248,13 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 <div class="controls" id="zoom"><button id="minus" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="plus" aria-label="Zoom in">+</button></div>
 <div id="tip" hidden></div>
 <section id="player" aria-label="Diagram playback" hidden>
-<div class="heading"><div class="eyebrow" id="flow-kind"></div><h2 id="flow-title"></h2></div>
+<div class="heading"><div class="eyebrow" id="flow-kind"></div><h2 id="flow-title"></h2><p id="lesson" hidden></p></div>
 <div id="scene">
 <svg id="trace" aria-hidden="true"><path/></svg>
+<div id="chart">
+<svg id="routes" aria-hidden="true"></svg>
 <ol id="steps"></ol>
+</div>
 <section id="detail" aria-live="polite">
 <div id="counter" class="eyebrow"></div>
 <h3></h3>
@@ -192,11 +275,19 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 <aside>
 <nav>
 <span class="eyebrow" id="kind"></span>
+<div id="panels" hidden>
+<button id="browse" aria-controls="ideas" aria-pressed="false">Ideas</button>
+<button id="read" aria-controls="article" aria-pressed="true">Read page</button>
+</div>
 <button id="back" aria-label="Previous page"><svg viewBox="0 0 24 24"><path d="m10 5-7 7 7 7m-7-7h18"/></svg></button>
 <button id="forward" aria-label="Next page"><svg viewBox="0 0 24 24"><path d="m14 5 7 7-7 7M3 12h18"/></svg></button>
 <button id="jump" aria-label="Expand or collapse article"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
 </nav>
-<article></article>
+<section id="ideas" aria-label="Concept diagrams" hidden>
+<label id="filter"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M6 12h12m-9 6h6"/></svg><input id="refine" type="search" aria-label="Filter by idea or system" placeholder="Filter by idea or system" autocomplete="off" spellcheck="false"></label>
+<div id="topics"></div>
+</section>
+<article id="article"></article>
 </aside>
 </main>
 <script id="data" type="application/json">__GRAPH_JSON_PAYLOAD__</script>
@@ -204,7 +295,7 @@ main{display:flex;flex-direction:column}#map{height:40%;flex-shrink:0}aside{flex
 "use strict"
 const $=s=>document.querySelector(s)
 const create=(type,text)=>{const e=document.createElement(type);e.textContent=text;return e}
-const {nodes,edges,revision,web,diagrams={}}=JSON.parse($('#data').textContent)
+const {nodes,edges,revision,web,diagrams={},icons={}}=JSON.parse($('#data').textContent)
 const github=typeof web==='string'&&/^https:\/\/github\.com\/[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(web)&&/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(revision)
 function sourceLink(target){
  if(!github||typeof target!=='string')return false
@@ -221,14 +312,40 @@ const byId=new Map(nodes.map(n=>[n.id,n]))
 const home=byId.get('index.md') || nodes[0]
 const packages=nodes.filter(n=>n.package_name)
 $('#packages').hidden=packages.length<2
+const semantic=d=>['branch','flow','loop'].includes(d?.kind)&&d.steps?.length===4
+const idea=n=>semantic(diagrams[n.id])&&n.id===diagrams[n.id].guide
+const concepts=nodes.filter(idea)
+const topics=$('#topics'),refine=$('#refine'),ideas=$('#ideas')
+$('#panels').hidden=!concepts.length
+$('#kind').hidden=!!concepts.length
+$('#filter').hidden=concepts.length<6
+if(concepts.length){
+ document.title=home.label+' · Blood Library'
+ $('header small').textContent=home.label
+ $('#query').placeholder='Search ideas, operations and symbols'
+ $('#query').setAttribute('aria-label',$('#query').placeholder)
+ refine.placeholder='Filter by idea, system or operation'
+ refine.setAttribute('aria-label',refine.placeholder)
+}
 const group={anchor:'Overview',concept:'Guide',source:'Source',entity:'Component'}
-const category=n=>n.package_name?'Blood package':group[n.group]
+const category=n=>idea(n)?diagrams[n.id].topic:n.package_name?'Blood package':group[n.group]
 const order=['concept','entity','source','anchor']
 const clean=s=>s.toLowerCase().replace(/[_./-]+/g,' ')
+const operation=step=>typeof step.operation==='string'?step.operation:''
+function opStep(n,q){
+ const name=q.replace(/\s+/g,'')
+ return name&&n.operations?n.operations.findIndex(op=>op.toLowerCase()===name):-1
+}
 for (const n of nodes){
  n.neighbors=new Set()
  n.title=clean(n.label)
  n.full=clean(n.markdown.replace(/https:\/\/[^)]+/g,'')+' '+n.tags.join(' '))
+ if(idea(n)){
+  const d=diagrams[n.id]
+  n.operations=d.steps.map(operation)
+  const verbs=n.operations.join(' ')
+  n.full+=' '+clean(d.topic+' '+verbs+' '+verbs.replace(/([a-z0-9])([A-Z])/g,'$1 $2'))
+ }
 }
 const links=[],dependencies=[]
 for (const {source,target,relation} of edges) {
@@ -244,6 +361,87 @@ if(github){
 }
 const input=$('#query'),results=$('#results'),article=$('article')
 let selected=home,trail=[],cursor=-1,highlight=0,scope=packages.length>1?'packages':'all'
+function svgTag(tag,attrs){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
+ for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
+ return el
+}
+function showOperation(parent,step){
+ const name=operation(step)
+ if(!name)return
+ const code=create('code',name),lines=icons?.[name]
+ code.className='operation'
+ if(Array.isArray(lines)){
+  const glyph=svgTag('svg',{viewBox:'0 0 24 24','aria-hidden':'true'})
+  for(const line of lines){
+   if(Array.isArray(line)&&line.length>=4&&line.length%2===0&&line.every(Number.isFinite)){
+    glyph.append(svgTag('polyline',{points:line.join(' ')}))
+   }
+  }
+  if(glyph.firstChild)code.prepend(glyph)
+ }
+ parent.append(code)
+}
+const topicPaths={
+ branch:'M12 3v8H5v10m0-10h14v10M2 18l3 3 3-3m8 0 3 3 3-3',
+ flow:'M3 5h13a7 7 0 0 1 0 14H4m4-4-4 4 4 4',
+ loop:'M4 10a8 8 0 0 1 14-3l2 3m0-5v5h-5m5 4a8 8 0 0 1-14 3l-2-3m0 5v-5h5'
+}
+function listIdeas(){
+ const q=clean(refine.value).trim(),terms=q.split(/\s+/)
+ const groups=new Map()
+ for(const n of concepts){
+  const d=diagrams[n.id]
+  if(opStep(n,q)<0&&!terms.every(t=>n.title.includes(t)||n.full.includes(t)))continue
+  if(!groups.has(d.topic))groups.set(d.topic,[])
+  groups.get(d.topic).push(n)
+ }
+ topics.replaceChildren()
+ if(!groups.size)topics.append(create('p','No matching ideas'))
+ const start=diagrams[home.id]?.guide
+ const first=diagrams[start]?.topic
+ for(const topic of [...groups.keys()].sort((a,b)=>Number(b===first)-Number(a===first)||a.localeCompare(b))){
+  const items=groups.get(topic)
+  const section=create('section',''),head=create('h2',topic)
+  head.className='eyebrow'
+  head.append(create('span',items.length))
+  section.append(head)
+  for(const n of items.sort((a,b)=>Number(b.id===start)-Number(a.id===start)||a.label.localeCompare(b.label))){
+   const d=diagrams[n.id],a=create('a',d.title)
+   const icon=svgTag('svg',{viewBox:'0 0 24 24','aria-hidden':'true'})
+   icon.append(svgTag('path',{d:topicPaths[d.kind]}))
+   a.prepend(icon)
+   a.href='#'+encodeURIComponent(n.id)
+   if(n.id===diagrams[selected.id]?.guide)a.setAttribute('aria-current','page')
+   a.onclick=e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return
+    e.preventDefault();visit(n,true,true)
+    const at=opStep(n,q)
+    if(at>=0)seek(at,false)
+   }
+   section.append(a)
+  }
+  topics.append(section)
+ }
+}
+function panel(browse){
+ const open=!!concepts.length&&browse
+ ideas.hidden=!open
+ article.hidden=open
+ $('#browse').setAttribute('aria-pressed',open)
+ $('#read').setAttribute('aria-pressed',!open)
+ $('#read').textContent=idea(selected)?'Read guide':'Read page'
+ if(!open)return
+ listIdeas()
+ const active=topics.querySelector('[aria-current]')
+ if(active){
+  const row=active.getBoundingClientRect(),view=topics.getBoundingClientRect()
+  if(row.top<view.top+38||row.bottom>view.bottom)topics.scrollTop+=row.top-view.top-view.height*.35
+ }
+}
+refine.oninput=()=>{listIdeas();topics.scrollTop=0}
+$('#browse').onclick=()=>panel(true)
+$('#read').onclick=()=>panel(false)
 function inline(el,line,entry=false){
  let prev=0
  for (const m of line.matchAll(/\[([^\]]*)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g)){
@@ -259,14 +457,25 @@ function inline(el,line,entry=false){
  }
  el.append(line.slice(prev))
 }
-function visit(n,record=true){
+function visit(n,record=true,open=!player.hidden||n&&idea(n)){
  if(!n)return
  if(record&&trail[cursor]!==n){trail.splice(++cursor);trail.push(n)}
+ if(selected!==n&&idea(n)&&ideas.hidden)refine.value=''
  selected=n
- showFlow(!player.hidden)
+ if(n!==home||location.hash)try{history.replaceState(null,'','#'+encodeURIComponent(n.id))}catch{}
+ if(open&&semantic(diagrams[n.id]))$('main').classList.remove('reading')
+ showFlow(open)
  $('#back').disabled=cursor<1;$('#forward').disabled=cursor===trail.length-1
- $('#kind').textContent=category(n)+(n.group==='concept'?' / '+n.tags[1]:'')
+ $('#kind').textContent=category(n)+(n.group==='concept'&&n.tags[1]?' / '+n.tags[1]:'')
  article.replaceChildren(create('h1',n.label))
+ const d=diagrams[n.id]
+ if(semantic(d)&&d.guide!==n.id&&byId.has(d.guide)){
+  const a=create('a',d.title)
+  a.href='#'+encodeURIComponent(d.guide)
+  a.className='entry'
+  a.onclick=e=>{e.preventDefault();visit(byId.get(d.guide));panel(false)}
+  article.append(a)
+ }
  for(const line of n.markdown.split('\n')){
   if(!line.trim()||line.startsWith('# '))continue
   const list=line.startsWith('- '),h=line.startsWith('## ')
@@ -276,12 +485,13 @@ function visit(n,record=true){
  }
  article.scrollTop=0
  results.hidden=true;input.value='';input.blur()
- if(scope==='packages'&&!n.package_name&&n!==home)scope='near'
+ if(scope==='packages'&&!n.package_name&&n!==home&&!idea(n))scope='near'
+ if(!player.hidden)return
  if(scope==='near')layout()
  else if(!record||n===home)fit()
  else draw()
 }
-$('#home').onclick=()=>{scope='all';layout();visit(home)}
+$('#home').onclick=()=>{refine.value='';scope=packages.length>1?'packages':'all';visit(home,true,semantic(diagrams[home.id]));layout()}
 $('#back').onclick=()=>visit(trail[--cursor],false)
 $('#forward').onclick=()=>visit(trail[++cursor],false)
 $('#jump').onclick=()=>{stop();$('main').classList.toggle('reading')}
@@ -289,14 +499,17 @@ function find(){
  const q=clean(input.value).trim(),terms=q.split(/\s+/)
  let hits=nodes.filter(n=>n!==home).map(n=>{
   const score=terms.reduce((sum,t)=>sum+(n.title.includes(t)?15:n.full.includes(t)?2:0),0)
-  return {n,score:score+(n.title.includes(q)?30:0)+(n.full.includes(q)?5:0)}
+  const at=opStep(n,q)
+  return {n,at,score:score+(n.title.includes(q)?30:0)+(n.full.includes(q)?5:0)+(at>=0?100:0)}
  }).filter(h=>h.score>0).sort((a,b)=>b.score-a.score||order.indexOf(a.n.group)-order.indexOf(b.n.group)||b.n.pagerank-a.n.pagerank).slice(0,40)
  results.replaceChildren()
  if(!hits.length)results.append(create('p','　No matching pages'))
- for(const {n} of hits){
+ for(const {n,at} of hits){
   const b=create('button',n.label)
-  b.prepend(create('small',category(n)))
-  b.onclick=()=>visit(n)
+  const kind=create('small',category(n))
+  if(at>=0)kind.append(' · ',create('code',n.operations[at]))
+  b.prepend(kind)
+  b.onclick=()=>{visit(n);if(at>=0)seek(at,false)}
   results.append(b)
  }
  highlight=0;results.hidden=false;results.scrollTop=0
@@ -305,7 +518,7 @@ function find(){
 input.onfocus=input.oninput=find
 document.addEventListener('pointerdown',e=>{if(!$('#search').contains(e.target))results.hidden=true})
 document.addEventListener('keydown',e=>{
- if((e.key==='/'&&e.target!==input)||((e.metaKey||e.ctrlKey)&&e.key==='k')){e.preventDefault();input.focus();input.select();find()}
+ if((e.key==='/'&&e.target!==input&&e.target!==refine)||((e.metaKey||e.ctrlKey)&&e.key==='k')){e.preventDefault();input.focus();input.select();find()}
  if(e.key==='Escape'){results.hidden=true;input.blur()}
  if(e.target!==input||results.hidden)return
  const items=results.querySelectorAll('button')
@@ -320,6 +533,9 @@ document.addEventListener('keydown',e=>{
 
 
 const player=$('#player'),map=$('#map'),steps=$('#steps'),detail=$('#detail'),toggle=$('#diagram')
+const roles=['Signal','Rule','Action','Effect'],fork=['Signal','Question','Yes','No']
+const palette=['var(--signal)','var(--rule-color)','var(--action)','var(--effect)']
+const role=(d,i)=>(d.kind==='branch'?fork:roles)[i]
 const speech=window.speechSynthesis,motion=matchMedia('(prefers-reduced-motion: no-preference)')
 let step=0,playing=false,voiced=true,clock,utterance,done=false
 const voice=()=>window.SpeechSynthesisUtterance&&speech?.getVoices().find(v=>v.localService&&/^en(?:[-_]|$)/i.test(v.lang))
@@ -340,7 +556,8 @@ function stop(){
  $('#play').textContent=done?'Replay':'Play'
 }
 function narrate(){
- const text=$('#narration').textContent
+ const d=diagrams[selected.id]
+ const text=(d.kind==='branch'&&step>1?'If '+role(d,step).toLowerCase()+', ':'')+$('#narration').textContent
  const duration=Math.max(2900,text.split(/\s+/).length*400)
  const local=voiced&&voice()
  function advance(){
@@ -356,9 +573,45 @@ function narrate(){
  clock=setTimeout(advance,duration*2+4000)
  speech.speak(phrase)
 }
+function routes(d,animate){
+ const svg=$('#routes'),origin=svg.getBoundingClientRect()
+ if(!origin.width)return
+ const rects=[...steps.children].map(li=>{
+  const r=li.getBoundingClientRect()
+  const x=r.left-origin.left,y=r.top-origin.top
+  return {x,y,right:x+r.width,bottom:y+r.height,cx:x+r.width/2,cy:y+r.height/2}
+ })
+ const branch=d.kind==='branch'
+ const edges=branch?[[0,1],[1,2],[1,3]]:[[0,1],[1,2],[2,3]]
+ if(d.kind==='loop')edges.push([3,0])
+ svg.replaceChildren()
+ for(const [a,b] of edges){
+  const u=rects[a],v=rects[b],returning=b===0
+  const focus=returning?step===3:step===b||step===a
+  const ink=focus?palette[b]:'var(--rule)'
+  let x,y,angle,path
+  if(branch||a===1||returning){
+   const start=returning?u.y-3:u.bottom+3
+   x=v.cx;y=returning?v.bottom+4:v.y-4;angle=returning?-90:90
+   const mid=(start+y)/2
+   path='M'+u.cx+' '+start+'V'+mid+'H'+x+'V'+y
+  }else{
+   x=a===0?v.x-4:v.right+4;y=v.cy;angle=a===0?0:180
+   path='M'+(a===0?u.right+3:u.x-3)+' '+u.cy+'H'+x
+  }
+  const route=svgTag('path',{d:path,stroke:ink})
+  if(returning)route.setAttribute('stroke-dasharray','4 4')
+  const tip=svgTag('path',{d:'M-5 -4L0 0l-5 4',stroke:ink,transform:'translate('+x+' '+y+') rotate('+angle+')'})
+  svg.append(route,tip)
+  if(animate&&motion.matches&&focus&&route.animate)route.animate([{opacity:.2},{opacity:1}],{duration:320})
+ }
+}
 function connect(animate=false){
+ if(player.hidden)return
+ const d=diagrams[selected.id]
+ if(semantic(d)){routes(d,animate);return}
  const svg=$('#trace'),path=$('#trace path')
- if(!svg.clientWidth||player.hidden)return
+ if(!svg.clientWidth)return
  const a=steps.children[step].querySelector('span').getBoundingClientRect()
  const b=detail.getBoundingClientRect(),origin=svg.getBoundingClientRect()
  const x=a.right-origin.left+3,y=(a.top+a.bottom)/2-origin.top,ex=b.left-origin.left,ey=(b.top+b.bottom)/2-origin.top
@@ -367,11 +620,17 @@ function connect(animate=false){
  if(animate&&motion.matches&&path.animate)path.animate([{strokeDasharray:'0 2000'},{strokeDasharray:path.getTotalLength()+' 2000'}],{duration:350,easing:'ease-out'})
 }
 steps.onscroll=()=>connect()
-new ResizeObserver(()=>connect()).observe(detail)
+const redraw=new ResizeObserver(()=>connect())
+for(const el of [detail,$('#chart'),steps])redraw.observe(el)
 function seek(at,play=playing){
  done=false;stop();step=at
  const d=diagrams[selected.id],s=d.steps[at],n=d.steps.length,example=d.title==='Code relationships'
- $('#counter').textContent=(example?'Example ':'Step ')+(at+1)+' / '+n
+ const meaning=semantic(d)
+ $('#counter').textContent=(meaning?role(d,at)+'  ·  ':example?'Example ':'Step ')+(at+1)+' / '+n
+ if(meaning){
+  player.style.setProperty('--role',palette[at])
+  showOperation($('#counter'),s)
+ }
  $('#detail h3').textContent=s.title
  $('#narration').textContent=s.narration
  const link=create('a','')
@@ -383,6 +642,7 @@ function seek(at,play=playing){
   link.onclick=e=>{e.preventDefault();visit(page)}
  }else if(sourceLink(s.target)){
   link.textContent=s.target.split('/').pop()+' ↗'
+  link.title=s.target.split('/blob/'+revision+'/').pop()
   external(link,s.target);link.onclick=stop
  }else if(s.target.startsWith('repo:/')){
   link.textContent=s.target.split('/').pop()
@@ -391,10 +651,12 @@ function seek(at,play=playing){
  $('#prev-step').disabled=at===0;$('#next-step').disabled=at===n-1
  $('#progress').style.transform='scaleX('+((at+1)/n)+')'
  for(const [i,item] of Array.from(steps.children).entries()){
-  item.classList.toggle('passed',i<at&&!example)
+  item.classList.toggle('passed',i<at&&!example&&!meaning)
   item.firstChild.setAttribute('aria-current',i===at?'step':'false')
  }
- steps.children[at].scrollIntoView({block:'nearest',inline:'nearest'})
+ if(!meaning)steps.children[at].scrollIntoView({block:'nearest',inline:'nearest'})
+ else if(at===0)$('#scene').scrollTop=0
+ else if(at>1)$('#scene').scrollTop=$('#scene').scrollHeight
  connect(true)
  if(motion.matches&&detail.animate)detail.animate([{opacity:.5,transform:'translateX(-5px)'},{opacity:1,transform:'none'}],{duration:290})
  if(play)narrate()
@@ -404,24 +666,41 @@ function showFlow(open){
  const d=diagrams[selected.id]
  toggle.hidden=!d?.steps?.length
  open=open&&!toggle.hidden
+ const meaning=open&&semantic(d)
  map.classList.toggle('walk',open)
+ map.classList.toggle('meaning',meaning)
  player.hidden=!open
  toggle.setAttribute('aria-pressed',open)
  toggle.querySelector('span').textContent=open?'Map':'Diagram'
+ panel(meaning&&(selected===home||idea(selected)))
  if(!open)return
  const example=d.title==='Code relationships'
  $('#scene').classList.toggle('examples',example)
- $('#flow-kind').textContent=example?'Independent examples':'Walkthrough'
+ const mode=d.kind==='loop'?'Feedback loop':d.kind==='branch'?'Decision':'Flow'
+ $('#flow-kind').textContent=meaning?'AI diagram  /  '+d.topic+'  /  '+mode:example?'Independent examples':'Walkthrough'
  $('#flow-title').textContent=d.title
+ $('#lesson').hidden=!meaning
+ $('#lesson').textContent=meaning?d.summary:''
+ steps.classList.toggle('branch',meaning&&d.kind==='branch')
+ steps.setAttribute('aria-label',meaning?(d.kind==='branch'?'Decision with two alternative outcomes':mode):'Steps')
  steps.replaceChildren(...d.steps.map((s,i)=>{
   const li=create('li',''),b=create('button','')
-  b.append(create('b',String(i+1).padStart(2,'0')),create('span',s.title))
-  b.title=s.title;b.setAttribute('aria-label',s.title);b.onclick=()=>seek(i)
+  if(meaning){
+   li.style.setProperty('--role',palette[i])
+   const badge=create('small',role(d,i))
+   badge.prepend(create('i',''))
+   b.append(badge)
+   showOperation(b,s)
+   b.setAttribute('aria-label',[role(d,i),operation(s),s.title].filter(Boolean).join(', '))
+  }else b.append(create('b',String(i+1).padStart(2,'0')))
+  b.append(create('span',s.title))
+  b.onclick=()=>seek(i)
   li.append(b);return li
  }))
+ $('#scene').scrollTop=0
  seek(0)
 }
-toggle.onclick=()=>showFlow(player.hidden)
+toggle.onclick=()=>{showFlow(player.hidden);if(player.hidden)layout()}
 $('#play').onclick=()=>playing?stop():done?seek(0,true):narrate()
 $('#prev-step').onclick=()=>seek(step-1)
 $('#next-step').onclick=()=>seek(step+1)
@@ -527,7 +806,7 @@ function draw(){
  ctx.fillStyle=colors.bg;ctx.fillRect(0,0,w,h)
  ctx.fillStyle=colors.line;ctx.globalAlpha=.48
  for(let x=dx%25;x<w;x+=25)for(let y=dy%25;y<h;y+=25)ctx.fillRect(x,y,1.2,1.2)
- const aim=point||selected,near=scope==='near',overview=scope==='packages',emphasize=aim!==home||near
+ const aim=point||selected,near=scope==='near',overview=scope==='packages',emphasize=near||aim!==home&&(!overview||aim.package_name)
  for(const n of visible){
   const x=n.px-w/2,z=depth?n.z*Math.min(h,w)/530:0
   const f=depth?Math.max(.5,1+(z*Math.cos(yaw)-x*Math.sin(yaw))/Math.max(w,h)*.74):1
@@ -624,7 +903,7 @@ canvas.onpointermove=e=>{
 canvas.onpointerleave=()=>{point=null;tip.hidden=true;draw()}
 canvas.onpointercancel=()=>{drag=null}
 canvas.onpointerup=e=>{
- if(drag&&Math.hypot(e.offsetX-drag.x,e.offsetY-drag.y)<4)visit(pick(e.offsetX,e.offsetY))
+ if(drag&&Math.hypot(e.offsetX-drag.x,e.offsetY-drag.y)<4)visit(pick(e.offsetX,e.offsetY),true,false)
  drag=null;canvas.style.cursor='grab'
 }
 for(const mode of ['packages','all','near'])$('#'+mode).onclick=()=>{
@@ -642,7 +921,14 @@ $('#minus').onclick=()=>zoom(1/1.3)
 if(matchMedia('(max-width:830px)').matches)input.placeholder='Search pages'
 let initial
 try{initial=byId.get(decodeURIComponent(location.hash.slice(1)))}catch{}
-theme();layout();visit(initial||home)
+theme()
+if(semantic(diagrams[(initial||home).id]))visit(initial||home,true,true)
+else {layout();visit(initial||home)}
+window.addEventListener('hashchange',()=>{
+ let n
+ try{n=byId.get(decodeURIComponent(location.hash.slice(1)))}catch{}
+ visit(n||home,true,semantic(diagrams[(n||home).id]))
+})
 new ResizeObserver(layout).observe(canvas)
 </script>
 </html>

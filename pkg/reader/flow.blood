@@ -3,6 +3,12 @@ namespace reader
 fn flow(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme.ThemeTokens) {
     let p = s.player
     if p.steps.is_empty() { return }
+    if p.steps.len() == 4 && s.diagrams.get_view(s.pages[s.current].id) is .Some(d) {
+        if DiagramKind.parse(d.kind) is .Some(kind) {
+            meaning(s, mut v, box, theme, kind, d.topic, d.summary)
+            return
+        }
+    }
     let w = std.f32.min(box.w - 58.0, 740.0)
     let pad = (box.w - w) / 2.0
     let count = p.steps.len()

@@ -11,4 +11,5 @@ blood build --release reader.main -o bin/reader
 bash test/refresh.sh
 bash test/library.sh
 python3 test/ask.py
+python3 test/ideas_test.py
 python3 test/history_test.py

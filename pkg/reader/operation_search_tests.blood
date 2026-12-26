@@ -1,0 +1,14 @@
+namespace reader
+
+test "operation searches select the matching diagram step even on the current page" {
+    let s = concept_fixture("flow")
+    let diagrams = s.diagrams.values_view_mut()
+    diagrams[0].steps[2].operation = "emitEvent"
+    for text in ["emitEvent", "emit event", "Emit-Event", "emit_event"] {
+        s.update(.Input(text.clone()))
+        assert s.hits == [1] && s.current == 1 && s.player.at == 2
+        s.control(.Seek(0))
+    }
+    s.update(.Input("Orders"))
+    assert s.current == 2 && s.player.steps.is_empty()
+}

@@ -1,0 +1,49 @@
+namespace kc
+
+test "one sourced diagram teaches an idea across pages and disappears when its evidence changes" {
+    let manifest = Manifest { revision: A, files: [source_file("src/a.ts", "export const ready = true")] }
+    let guides = question()
+    let guide = guides.values_view_mut()
+    guide[0].kind = "branch"
+    guide[0].topic = "Launch"
+    guide[0].steps = [Cue { title: title.clone(), narration: "A pilot waits for clearance.", source: 1, operation: "readState" }
+        for title in ["Pilot waiting", "Ready?", "Launch", "Stay docked"]]
+    guide[0].covers = ["index.md", "wiki/entities/src.md", "wiki/sources/src-1.md"]
+    let catalog = compile_catalog(manifest, guides, "repo:")?
+    for page in catalog.pages {
+        let diagram = catalog.diagrams.get(page.id)?
+        assert diagram.guide == "wiki/concepts/record.md"
+        assert diagram.kind == "branch" && diagram.topic == "Launch" && diagram.steps.len() == 4
+        validate_idea_evidence(diagram, catalog.sources.get(diagram.guide)?, A, "repo:")?
+        assert (try validate_idea_evidence(diagram, [], A, "repo:")).is_err()
+    }
+    manifest.files[0].entry.blob = B
+    let next = compile_catalog(manifest, guides, "repo:")?
+    assert next.review.len() == 1 && next.active == 0
+    for diagram in next.diagrams.values_view() { assert diagram.kind.is_empty() }
+}
+
+test "the compiler rejects incomplete and misdirected AI diagrams" {
+    let manifest = Manifest { revision: A, files: [source_file("src/a.ts", "export const ready = true")] }
+    let guides = question()
+    let guide = guides.values_view_mut()
+    guide[0].kind = "loop"
+    guide[0].topic = "Duty"
+    assert (try compile_catalog(manifest, guides, "repo:")).is_err()
+    let attempt = guides.values_view_mut()
+    attempt[0].covers = ["wiki/concepts/record.md"]
+    assert (try compile_catalog(manifest, guides, "repo:")).is_err()
+}
+
+test "operation icons have unique usable strokes and distinguish sending from recording" {
+    let icons = operation_icons()
+    let shapes = Set.new<str>()
+    for name in ["emitEvent", "receiveEvent", "sendCommand", "recordReceipt"] { assert icons.contains(name) }
+    for lines in icons.values_view() {
+        assert !lines.is_empty() && shapes.insert(std.json.encode(lines))
+        for stroke in lines.view_of() {
+            assert stroke.len() >= 4 && stroke.len() % 2 == 0
+            for point in stroke.view_of() { assert point <= 24 }
+        }
+    }
+}

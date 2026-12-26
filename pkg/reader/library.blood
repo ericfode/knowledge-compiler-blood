@@ -136,6 +136,25 @@ fn Library.update(mut s: Library, move msg: Msg) {
     }
 }
 
+fn Library.has_idea(s: Library) -> bool {
+    let .Some(d) = s.diagrams.get_view(s.pages[s.current].id) else { return false }
+    !d.kind.is_empty()
+}
+
+priv fn operation_key(text: str) -> str {
+    text.ascii_lower_str().replace(" ", "").replace("_", "").replace("-", "")
+}
+
+priv fn Library.open_idea(mut s: Library) {
+    if s.map.visible || s.ask.visible || !Shelf.Guides.contains(s.pages[s.current].id) || !s.has_idea() { return }
+    if s.player.steps.is_empty() { s.control(.Diagram) }
+    if s.query.is_empty() { return }
+    let key = operation_key(s.query.trim())
+    if s.player.steps.find_index({ step => operation_key(step.operation) == key }) is .Some(index) {
+        s.control(.Seek(index))
+    }
+}
+
 fn Shelf.name(s: Shelf) -> str {
     match s { .Guides => "Guides", .Components => "Components", .Sources => "Sources", .History => "History" }
 }
@@ -155,6 +174,22 @@ priv fn Library.find(mut s: Library, move text: str) {
     s.query = move text
     s.cursor = 0
     s.hits.clear()
+    let key = operation_key(query)
+    if !key.is_empty() {
+        for i in 0..s.pages.len() {
+            let id = s.pages[i].id
+            if !Shelf.Guides.contains(id) { continue }
+            let .Some(d) = s.diagrams.get_view(id) else { continue }
+            for step in d.steps.view_of() {
+                if operation_key(step.operation) == key { s.hits.push(i); break }
+            }
+        }
+        if s.hits.get_cloned(0) is .Some(at) {
+            s.fuzzy = false
+            s.display(at)
+            return
+        }
+    }
     for hit in kc.search(s.docs, query, 0, false) {
         if s.positions.lookup(hit.id) is .Some(at) { s.hits.push(at) }
     }
@@ -181,6 +216,7 @@ priv fn Library.visit(mut s: Library, at: u64) {
     if at == s.current {
         s.player.close()
         if s.ask.visible { s.ask.update(.Toggle) }
+        s.open_idea()
         return
     }
     s.history.push(s.current)
@@ -194,4 +230,5 @@ priv fn Library.display(mut s: Library, at: u64) {
     s.cursor = s.hits.find_index({ i => i == at }) ?? 0
     let page = s.pages[at]
     s.blocks = article(page.id, page.body, s.snapshot)
+    s.open_idea()
 }
