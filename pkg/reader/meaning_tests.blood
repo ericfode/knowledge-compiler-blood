@@ -1,0 +1,100 @@
+namespace reader
+
+priv fn concept_fixture(kind: str) -> Library {
+    let s = fixture()
+    let titles = ["A pilot asks for work", "Is the route safe?", "Fly the route", "Remain docked"]
+    let id = s.pages[s.current].id
+    let steps = [kc.Step { title: title.clone(), narration: title.clone(), target: "$SAMPLE_WEB/blob/$SAMPLE_REV/flight.blood#L10-L20" } for title in titles]
+    s.diagrams.insert(id.clone(), kc.Diagram {
+        kind: kind.clone(), topic: "Flight", title: "Choosing a route", summary: "A hazard changes the plan.", guide: id.clone(), steps
+    })
+    s.control(.Diagram)
+    s
+}
+
+test "both outcomes of a decision are visible and separately selectable at minimum width" {
+    let s = concept_fixture("branch")
+    let host = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(512, 860.0, 560.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let fork = ui.key("root").child("body").child("concept-wiki/concepts/users.md").child("explanation").child("fork")
+    let .Some(question) = scene.rect_of(fork.child("concept1")) else { assert false; return }
+    let outcomes = fork.child("outcomes")
+    let .Some(yes) = scene.rect_of(outcomes.child("concept2")) else { assert false; return }
+    let .Some(no) = scene.rect_of(outcomes.child("concept3")) else { assert false; return }
+    assert question.y + question.h < yes.y
+    assert yes.y == no.y && yes.x + yes.w < no.x
+    assert no.x + no.w <= 860.0 && no.y + no.h <= 560.0
+    for i in 2..4 {
+        let card = if i == 2 { yes } else { no }
+        let x = card.x + card.w * 0.5
+        let y = card.y + card.h * 0.5
+        scene.input_with(mut s, .Down { x, y }, draw, graph_apply)
+        scene.input_with(mut s, .Up { x, y }, draw, graph_apply)
+        assert s.player.at == i && !s.player.playing
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    }
+}
+
+test "actions lead clockwise to an effect with a source link" {
+    for kind in ["loop", "flow"] {
+        let s = concept_fixture(kind)
+        s.control(.Seek(3))
+        let host = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(512, 1240.0, 836.0)
+        scene.prefer(.Instant)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let panel = ui.key("root").child("body").child("concept-wiki/concepts/users.md").child("explanation")
+        let chain = panel.child("chain")
+        let .Some(signal) = scene.rect_of(chain.child("row0").child("concept0")) else { assert false; return }
+        let .Some(rule) = scene.rect_of(chain.child("row0").child("concept1")) else { assert false; return }
+        let .Some(action) = scene.rect_of(chain.child("row1").child("concept2")) else { assert false; return }
+        let .Some(effect) = scene.rect_of(chain.child("row1").child("concept3")) else { assert false; return }
+        assert signal.x < rule.x && rule.x == action.x
+        assert signal.y < effect.y && effect.x == signal.x
+        let .Some(link) = scene.rect_of(panel.child("evidence")) else { assert false; return }
+        let x = link.x + 10.0
+        let y = link.y + link.h * 0.5
+        scene.input_with(mut s, .Down { x, y }, draw, graph_apply)
+        scene.input_with(mut s, .Up { x, y }, draw, graph_apply)
+        assert s.source == .Some("$SAMPLE_WEB/blob/$SAMPLE_REV/flight.blood#L10-L20")
+    }
+}
+
+test "an operation appears on its card and selection without filling in absent data" {
+    let s = concept_fixture("flow")
+    s.player.steps[0].operation = "emitEvent"
+    s.player.steps[1].operation = "checkPermission"
+    s.player.steps[2].operation = "newOperation"
+    let host = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(512, 860.0, 560.0)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let panel = ui.key("root").child("body").child("concept-wiki/concepts/users.md").child("explanation")
+    let detail = panel.child("readout").child("operation")
+    assert scene.rect_of(detail.child("icon")).is_some()
+    for i in 0..4 {
+        let row: u64 = if i < 2 { 0 } else { 1 }
+        let card = panel.child("chain").child("row$row").child("concept$i")
+        let content = card.child("face").child("content")
+        let header = content.child("heading")
+        let operation = if scene.rect_of(header.child("operation")).is_some() { header.child("operation") } else { content.child("operation") }
+        assert scene.rect_of(header.child("mark")).is_some()
+        assert scene.rect_of(operation.child("icon")).is_some() == (i < 2)
+        if i == 3 { assert scene.rect_of(operation).is_none(); continue }
+        let .Some(verb) = scene.rect_of(operation.child("verb")) else { assert false; return }
+        let .Some(bounds) = scene.rect_of(card) else { assert false; return }
+        assert verb.x + verb.w < bounds.x + bounds.w
+        assert verb.y + verb.h < bounds.y + bounds.h
+    }
+    let effect = panel.child("chain").child("row1").child("concept3")
+    let .Some(bounds) = scene.rect_of(effect) else { assert false; return }
+    let x = bounds.x + bounds.w * 0.5
+    let y = bounds.y + bounds.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, graph_apply)
+    scene.input_with(mut s, .Up { x, y }, draw, graph_apply)
+    assert s.player.at == 3
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(detail).is_none()
+}

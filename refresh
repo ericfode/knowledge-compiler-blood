@@ -21,6 +21,12 @@ exec 9>>"$out/.kc.lock"
 flock -x 9
 scratch=$(mktemp -d "$out/.refresh.XXXXXXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
+ideas="$out/ideas.json"
+if [[ -n ${KC_NEW_IDEAS:-} ]]; then
+    [[ -L $out/current && $(readlink "$out/current") = "${KC_EXPECTED_GENERATION:-}" ]] || die "The snapshot changed. Retry from the new library."
+    ideas="$scratch/ideas.json"
+    cp "$KC_NEW_IDEAS" "$ideas"
+fi
 
 guides=""
 if [[ ${KC_GUIDES+x} ]]; then
@@ -64,6 +70,7 @@ inputs() (
     {
         printf '%s\0' "$web" "$@"
         git hash-object --no-filters -- "$@"
+        if [[ -f $ideas ]]; then git hash-object --no-filters -- "$ideas"; fi
     } | git hash-object --stdin
 )
 
@@ -123,7 +130,9 @@ git -C "$repo" ls-tree --full-tree -r -z "$revision" >"$scratch/tree"
 git -C "$repo" cat-file --batch <"$scratch/want" >"$scratch/blobs"
 next="$scratch/generation"
 mkdir "$next"
-"$kc" compile "$scratch/tree" "$previous" "$scratch/blobs" "$next" "$revision" "$guides" "$tool/assets/graph.html" "$web"
+set -- "$scratch/tree" "$previous" "$scratch/blobs" "$next" "$revision" "$guides" "$tool/assets/graph.html" "$web"
+if [[ -f $ideas ]]; then set -- "$@" "$ideas"; fi
+"$kc" compile "$@"
 for file in manifest.json pages.json diagrams.json report.json index.md graph.html; do
     [[ -s $next/$file ]] || die "Incomplete generation, missing $file"
 done
@@ -135,6 +144,7 @@ name=kc-${scratch##*.}
 [[ ! -e $out/$name && ! -L $out/$name ]] || die "Generation name collision"
 mv "$next" "$out/$name"
 ln -s "$name" "$scratch/current"
+if [[ -n ${KC_NEW_IDEAS:-} ]]; then mv "$ideas" "$out/ideas.json"; fi
 case $(uname -s) in
     Darwin) mv -hf "$scratch/current" "$out/current" ;;
     *) mv -Tf "$scratch/current" "$out/current" ;;

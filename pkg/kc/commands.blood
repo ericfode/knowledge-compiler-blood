@@ -11,6 +11,10 @@ pub fn invoke() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 }
 
 priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Invalid } {
+    if args.len() == 1 && args[0] == "icons" {
+        print_line(std.json.encode(operation_icons()))?
+        return
+    }
     if args.len() == 3 && args[0] == "processes" {
         let summary = std.json.decode<Report>(read(args[1], "report.json")?)?
         let evidence = std.json.decode<Evidence>(std.sys.Fs.read_text(args[2])?)?
@@ -48,7 +52,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
         else { print_line(std.json.encode(search(docs, args[2], 10, args[0] == "expand")))? }
         return
     }
-    if (args.len() == 3 && args[0] == "plan") || (args.len() == 9 && args[0] == "compile") {
+    if (args.len() == 3 && args[0] == "plan") || ((args.len() == 9 || args.len() == 10) && args[0] == "compile") {
         let previous = if args[2] == "-" { Manifest { revision: "", files: [] } }
             else { std.json.decode<Manifest>(read(args[2], "manifest.json")?)? }
         let work = plan(std.sys.Fs.read_text(args[1])?, previous)?
@@ -60,9 +64,16 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
         let bytes = std.sys.Fs.read(args[3])?
         let manifest = collect(work, bytes.view_of(), args[5])?
         let guides = Map.new<str, Guide>()
+        if args.len() == 10 {
+            guides = std.json.decode<Map<str,Guide>>(std.sys.Fs.read_text(args[9])?)?
+            for name in guides.keys_view() {
+                if !name.starts_with("ai-") { fail Invalid { reason: "Expected an AI diagram ID" } }
+            }
+        }
         for entry in std.sys.Fs.list(args[6])? {
             if !entry.name.ends_with(".json") { continue }
             let name = entry.name.strip_suffix(".json") ?? ""
+            if guides.contains(name) { fail Invalid { reason: "Duplicate guide $name" } }
             let guide = std.json.decode<Guide>(read(args[6], entry.name)?) catch {
                 std.json.Bad { .. } => { fail Invalid { reason: "Invalid guide $name" } }, _ => ?
             }

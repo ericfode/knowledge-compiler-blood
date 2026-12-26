@@ -48,8 +48,11 @@ pub fn main() -> u8 {
             }
             i += 2
         }
-        if diagram {
+        if args.len() == 1 && s.has_idea() { s.control(.Diagram) }
+        if diagram && s.player.steps.is_empty() {
             s.update(.Playback(.Diagram))
+        }
+        if diagram {
             if step == 0 || step > s.player.steps.len() { return 2 }
             s.control(.Seek(step - 1))
         }

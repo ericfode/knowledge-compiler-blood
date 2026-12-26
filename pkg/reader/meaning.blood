@@ -1,0 +1,230 @@
+namespace reader
+
+@derive(Copy, Eq)
+priv enum DiagramKind { Branch, Flow, Loop }
+
+priv struct Operations {
+    priv icons: Map<str,Vec<Vec<u8>>>
+}
+
+fn DiagramKind.parse(kind: str) -> Option<DiagramKind> {
+    match kind { "branch" => .Some(.Branch), "flow" => .Some(.Flow), "loop" => .Some(.Loop), _ => .None }
+}
+
+priv fn DiagramKind.name(kind: DiagramKind) -> str {
+    match kind { .Branch => "DECISION", .Flow => "FLOW", .Loop => "FEEDBACK LOOP" }
+}
+
+priv fn DiagramKind.role(kind: DiagramKind, i: u64) -> str {
+    match i {
+        0 => "SIGNAL"
+        1 => if kind == .Branch { "QUESTION" } else { "RULE" }
+        2 => if kind == .Branch { "YES" } else { "ACTION" }
+        _ => if kind == .Branch { "NO" } else { "EFFECT" }
+    }
+}
+
+priv fn role_color(i: u64) -> bm_theme.Rgba {
+    bm_theme.Rgba.from_hex(match i { 0 => 0x79B8FF, 1 => 0xFFC66D, 2 => 0x62D9C4, _ => 0xBD9CFF })
+}
+
+priv fn meaning(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, t: bm_theme.ThemeTokens, kind: DiagramKind, topic: str, summary: str) {
+    let p = s.player
+    let ops = Operations { icons: kc.operation_icons() }
+    let w = (box.w - 56.0).min(740.0)
+    let compact = box.h < 660.0
+    let gap: f32 = if compact { 8.0 } else { 14.0 }
+    v.scroll("concept-${s.pages[s.current].id}", ui.Box { w: .Fixed(box.w), h: .Fixed(box.h), pad: ui.Insets.xy((box.w - w) * 0.5, 2.0 * gap) }) { mut v =>
+        v.col("explanation", ui.Box { w: .Fixed(w), h: .Hug, gap }) { mut v =>
+            v.row("heading", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                let text = wrap(mut v, "AI DIAGRAM     /     ${std.text.upper(topic)}", ui.Font.sized(11.5, ui.FACE_SEMIBOLD), w - 125.0, 1)
+                label(mut v, "topic", text, 11.5, ui.FACE_SEMIBOLD, t.accent_hover)
+                v.space()
+                label(mut v, "kind", kind.name(), 11.5, ui.FACE_SEMIBOLD, t.text_muted)
+            }
+            paragraph(mut v, "title", p.title, w, if compact { 22.0 } else { 27.0 }, ui.FACE_SEMIBOLD, t.text_primary)
+            paragraph(mut v, "summary", summary, w, 15.5, ui.FACE_REGULAR, t.text_secondary)
+            if kind == .Branch { fork_diagram(mut v, p, w, compact, t, ops) }
+            else { cycle_diagram(mut v, p, w, compact, t, kind, ops) }
+            transport(mut v, p, w, t)
+            let state = if p.done { "COMPLETE" } else if p.playing { "PLAYING" } else { "SELECTED" }
+            let step = p.steps[p.at]
+            v.row("readout", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+                let color = role_color(p.at)
+                label(mut v, "state", "$state     /     ${kind.role(p.at)}", 11.5, ui.FACE_SEMIBOLD, color)
+                ops.show(mut v, step.operation, color, 14.0)
+            }
+            paragraph(mut v, "caption", step.narration, w, 16.0, ui.FACE_REGULAR, t.text_primary)
+            let external = s.snapshot.allows(step.target)
+            let file = std.path.file_name(step.target) ?? "source"
+            if external || s.positions.contains(step.target) {
+                let text = if external { "↗   $file" } else { "→   Open related page" }
+                paragraph(mut v, "evidence", text, w, 14.0, ui.FACE_MEDIUM, t.info)
+                v.on_click(Msg.Follow(step.target.clone()))
+                v.describe(0u8, text)
+            } else if step.target.starts_with("repo:/") {
+                paragraph(mut v, "file", file, w, 14.0, ui.FACE_MEDIUM, t.text_muted)
+            }
+            if p.unavailable { label(mut v, "error", "Voice unavailable. Continuing with captions.", 13.0, ui.FACE_MEDIUM, t.warning) }
+        }
+    }
+}
+
+priv fn fork_diagram(mut v: ui.View<Msg>, p: Player, w: f32, compact: bool, t: bm_theme.ThemeTokens, ops: Operations) {
+    let width = (w - 44.0).min(500.0)
+    let outcome = (w - 24.0) * 0.5
+    let height: f32 = if compact { 64.0 } else { 74.0 }
+    let span: f32 = if compact { 22.0 } else { 30.0 }
+    v.col("fork", ui.Box { w: .Fixed(w), align: .Center }) { mut v =>
+        concept_node(mut v, p, .Branch, 0, width, height, t, ops)
+        v.canvas_static("question", ui.Size { w, h: span }) { mut c =>
+            direction(mut c, ui.canvas.Pt.new(w * 0.5, 1.0), ui.canvas.Pt.new(w * 0.5, span - 2.0), 1, p.at, t)
+        }
+        concept_node(mut v, p, .Branch, 1, width, height, t, ops)
+        v.canvas_static("options", ui.Size { w, h: span + 12.0 }) { mut c =>
+            let joint = ui.canvas.Pt.new(w * 0.5, span * 0.5)
+            c.line(ui.canvas.Pt.new(w * 0.5, 0.0), joint, ui.canvas.StrokeStyle { width: 1.7, ink: ink(t.border_strong) })
+            for i in 2..4 {
+                let x = if i == 2 { outcome * 0.5 } else { w - outcome * 0.5 }
+                let turn = ui.canvas.Pt.new(x, span * 0.5)
+                c.line(joint, turn, connection(i, p.at, t))
+                direction(mut c, turn, ui.canvas.Pt.new(x, span + 10.0), i, p.at, t)
+            }
+        }
+        v.row("outcomes", ui.Box { w: .Fill, gap: 24.0 }) { mut v =>
+            let row_height = height + if outcome < 275.0 { 44.0 } else { 24.0 }
+            for i in 2..4 { concept_node(mut v, p, .Branch, i, outcome, row_height, t, ops) }
+        }
+    }
+}
+
+priv fn cycle_diagram(mut v: ui.View<Msg>, p: Player, w: f32, compact: bool, t: bm_theme.ThemeTokens, kind: DiagramKind, ops: Operations) {
+    let span: f32 = if w < 580.0 { 40.0 } else { 64.0 }
+    let width = (w - span) * 0.5
+    let height: f32 = if compact && width >= 275.0 { 96.0 } else { 114.0 }
+    let rise: f32 = if compact { 34.0 } else { 54.0 }
+    v.col("chain", ui.Box { w: .Fixed(w) }) { mut v =>
+        for row in 0..2 {
+            if row == 1 {
+                v.canvas_static("sides", ui.Size { w, h: rise }) { mut c =>
+                    let x = width * 0.5
+                    direction(mut c, ui.canvas.Pt.new(w - x, 2.0), ui.canvas.Pt.new(w - x, rise - 2.0), 2, p.at, t)
+                    if kind == .Loop {
+                        direction(mut c, ui.canvas.Pt.new(x, rise - 2.0), ui.canvas.Pt.new(x, 2.0), 0, p.at, t)
+                    }
+                }
+            }
+            v.row("row$row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                concept_node(mut v, p, kind, if row == 0 { 0 } else { 3 }, width, height, t, ops)
+                v.canvas_static("arrow", ui.Size { w: span, h: 16.0 }) { mut c =>
+                    let left = ui.canvas.Pt.new(2.0, 8.0)
+                    let right = ui.canvas.Pt.new(span - 2.0, 8.0)
+                    if row == 0 { direction(mut c, left, right, 1, p.at, t) }
+                    else { direction(mut c, right, left, 3, p.at, t) }
+                }
+                concept_node(mut v, p, kind, if row == 0 { 1 } else { 2 }, width, height, t, ops)
+            }
+        }
+    }
+}
+
+priv fn connection(target: u64, current: u64, t: bm_theme.ThemeTokens) -> ui.canvas.StrokeStyle {
+    let tint = if current == target { role_color(target) } else { t.border_strong }
+    ui.canvas.StrokeStyle { width: 1.7, ink: ink(tint), caps: 1 }
+}
+
+priv fn direction(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, target: u64, current: u64, t: bm_theme.ThemeTokens) {
+    let style = connection(target, current, t)
+    c.line(a, b, style)
+    let d = a.dist(b)
+    let x = (b.x - a.x) / d
+    let y = (b.y - a.y) / d
+    for offset in [-4.5f32, 4.5f32] {
+        c.line(b, b.translate(-6.0 * x + y * offset, -6.0 * y - x * offset), style)
+    }
+}
+
+priv fn concept_node(mut v: ui.View<Msg>, p: Player, kind: DiagramKind, i: u64, w: f32, h: f32, t: bm_theme.ThemeTokens, ops: Operations) {
+    let active = p.at == i
+    let light = role_color(i)
+    let role = kind.role(i)
+    let panel = v.style(ui.Style {
+        bg: .Some(ink(t.bg_surface.lerp(light, if active { 0.11 } else { 0.025 })))
+        hover_bg: .Some(ink(t.bg_elevated.lerp(light, 0.1)))
+        border_w: if active { 1.5 } else { 1.0 }
+        border: .Some(ink(if active { light } else { t.border_subtle.lerp(light, 0.22) }))
+        radius: 8.0
+    })
+    let size: f32 = if w < 275.0 { 14.0 } else { 16.0 }
+    let title = wrap(mut v, p.steps[i].title, ui.Font.sized(size, ui.FACE_SEMIBOLD), w - 34.0, 3)
+    let operation = p.steps[i].operation
+    let op_size: f32 = if w < 275.0 { 12.0 } else { 13.0 }
+    let role_width = v.measure_text(role, ui.Font.sized(11.5, ui.FACE_SEMIBOLD))
+    let separate = !operation.is_empty() && v.measure_text(operation, ui.Font.sized(op_size, ui.FACE_SEMIBOLD)) + role_width + 102.0 > w
+    v.stack("concept$i", ui.Box.fixed(w, h)) { mut v =>
+        v.rect("press", ui.Box { w: .Fill, h: .Fill, style: panel })
+        v.on_click(Msg.Playback(.Seek(i)))
+        v.describe(0u8, "$role    $operation    ${p.steps[i].title}")
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
+            if active && p.elapsed > 0 {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, h - 3.5, (w - 16.0) * p.fraction(), 2.0), fill: ink(light) })
+            }
+            v.col("content", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                v.row("heading", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center, gap: 7.0 }) { mut v =>
+                    symbol(mut v, i, light)
+                    label(mut v, "label", role, 11.5, ui.FACE_SEMIBOLD, light)
+                    if !separate && !operation.is_empty() {
+                        v.space()
+                        ops.show(mut v, operation, light, op_size)
+                    }
+                }
+                label(mut v, "text", title, size, ui.FACE_SEMIBOLD, t.text_primary)
+                if separate { ops.show(mut v, operation, light, op_size) }
+            }
+        }
+    }
+}
+
+priv fn Operations.show(ops: Operations, mut v: ui.View<Msg>, name: str, tint: bm_theme.Rgba, size: f32) {
+    if name.is_empty() { return }
+    v.row("operation", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+        if ops.icons.get_view(name) is .Some(paths) {
+            v.canvas_static("icon", ui.Size { w: 22.0, h: 22.0 }) { mut c =>
+                let style = ui.canvas.StrokeStyle { width: 1.65, ink: ink(tint), caps: 1 }
+                for path in paths.view_of() {
+                    let points = path.view_of()
+                    for i in 1..points.len / 2 {
+                        let j = i * 2
+                        c.line(icon_point(points[j - 2], points[j - 1]), icon_point(points[j], points[j + 1]), style)
+                    }
+                }
+            }
+        }
+        label(mut v, "verb", name, size, ui.FACE_SEMIBOLD, tint)
+    }
+}
+
+priv fn icon_point(x: u8, y: u8) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(1.0 + x.to_f32() * (20.0 / 24.0), 1.0 + y.to_f32() * (20.0 / 24.0))
+}
+
+priv fn symbol(mut v: ui.View<Msg>, i: u64, tint: bm_theme.Rgba) {
+    v.stack("mark", ui.Box.fixed(18.0, 18.0)) { mut v =>
+        let color = ink(tint)
+        if i == 1 {
+            v.canvas_static("diamond", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+                let left = ui.canvas.Pt.new(0.5, 9.0)
+                let right = ui.canvas.Pt.new(17.5, 9.0)
+                c.tri_solid(left, right, ui.canvas.Pt.new(9.0, 0.5), color, 0)
+                c.tri_solid(left, right, ui.canvas.Pt.new(9.0, 17.5), color, 0)
+            }
+        } else if i == 3 {
+            for radius in [7.5f32, 4.0f32] {
+                let at = ui.Rect.new(9.0 - radius, 9.0 - radius, 2.0 * radius, 2.0 * radius)
+                let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius, border_color: color, border_w: 1.6 })
+            }
+        } else {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 2.0, 14.0, 14.0), fill: color, radius: if i == 0 { 7.0 } else { 0.0 } })
+        }
+    }
+}

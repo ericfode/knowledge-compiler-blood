@@ -7,6 +7,8 @@ usage() {
     cat <<'EOF'
 Usage: ./library [--local | --offline] [reader | map | graph | query TEXT | expand TEXT | duplicate TEXT | calls SYMBOL | lint]
        ./library [--local] ask PAGE QUESTION
+       ./library [--local] diagram PAGE [QUESTION]
+       ./library [--local | --offline] import-diagrams FILE
        ./library [--local | --offline] history [--source NAME ...] [--profile FILE] [--minimum N]
        ./library [--local] update | watch
 
@@ -21,6 +23,8 @@ KC_WEB overrides the detected GitHub URL. Set it to an empty string to disable l
 KC_INTERVAL defaults to 300. Set KC_PRUNE=0 to keep all snapshots.
 history uses Git only until --source is specified. Amp contacts the Amp service.
 KC_HISTORY_PAGES selects local history for the native reader. Set to empty to hide.
+diagram uses Codex on bounded source excerpts from the selected snapshot.
+import-diagrams publishes previously generated, revision-specific explanations.
 EOF
 }
 
@@ -36,6 +40,8 @@ case $action in
     -h|--help) usage; exit 0 ;;
     query|expand|duplicate|calls) [[ $# -gt 0 ]] || { usage >&2; exit 2; } ;;
     ask) [[ $# -ge 2 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
+    diagram) [[ $# -ge 1 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
+    import-diagrams) [[ $# -eq 1 ]] || { usage >&2; exit 2; } ;;
     history) ;;
     reader|map|graph|lint) [[ $# -eq 0 ]] || { usage >&2; exit 2; } ;;
     update|watch) [[ $# -eq 0 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
@@ -76,6 +82,7 @@ export KC_HISTORY_PAGES=${KC_HISTORY_PAGES-"$KC_OUT/history-pages.json"}
 if (( offline )) && [[ $action != lint ]]; then "$kc" lint "$vault"; fi
 case $action in
     ask) page=$1; shift; printf '%s\n' "$*" | "$root/ask" "$vault" "$page" - ;;
+    diagram|import-diagrams) exec python3 "$root/ideas.py" "$action" "$@" ;;
     reader) exec "$root/bin/reader" "$vault" ;;
     map) exec "$root/bin/reader" "$vault" --graph ;;
     graph) exec open "$vault/graph.html" ;;

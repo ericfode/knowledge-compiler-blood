@@ -7,6 +7,7 @@ pub fn graph(pages: Vec<Page>, template: str, revision: str) -> str {
 priv fn render_graph(pages: Vec<Page>, template: str, revision: str, diagrams: Map<str,Diagram>, web: str) -> str {
     let data = Graph.from_pages(pages, revision, web)
     data.diagrams = diagrams.clone()
+    data.icons = operation_icons()
     let payload = std.json.encode(data)
     let safe = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
         .replace("\u{2028}", r"\u2028").replace("\u{2029}", r"\u2029")
@@ -18,6 +19,7 @@ priv struct Graph {
     priv revision: str,
     priv web: str,
     priv diagrams: Map<str,Diagram>,
+    priv icons: Map<str,Vec<Vec<u8>>> = Map.new()
     priv nodes: Vec<Graph.Node>,
     priv edges: Vec<Graph.Edge>
 }

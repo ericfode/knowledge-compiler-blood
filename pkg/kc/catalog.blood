@@ -15,6 +15,9 @@ priv struct Guide {
     priv body: str
     priv sources: Vec<Source>
     priv steps: Vec<Cue>
+    priv kind: str = ""
+    priv topic: str = ""
+    priv covers: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -128,7 +131,11 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
         }
         active += 1
         let id = "wiki/concepts/$name.md"
-        let page = blank(id, guide.title, "guide\n${name.split("-")[0]}")
+        let topic = if guide.kind.is_empty() { name.split("-")[0].clone() } else { guide.topic.clone() }
+        let page = blank(id, guide.title, "guide\n$topic")
+        for step in guide.steps {
+            if !step.operation.is_empty() { page.aliases.push("${step.operation}\n${spoken(step.operation)}\n") }
+        }
         page.body.push("${guide.summary}\n\n${guide.body}\n\n## Evidence\n\n")
         for source in guide.sources {
             let file = source.path
@@ -154,7 +161,14 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
         for name in page.links { if name.starts_with("wiki/sources/") { order.push(name.clone()) } }
         for name in page.links { if name.starts_with("wiki/entities/") { order.push(name.clone()) } }
         page.links = move order
-        diagrams.insert(id.clone(), sequence(guide, revision, web)?)
+        let diagram = sequence(guide, revision, web)?
+        if !guide.kind.is_empty() {
+            diagram.guide = id.clone()
+            diagram.kind = guide.kind.clone()
+            diagram.summary = guide.summary.clone()
+            diagram.topic = guide.topic.clone()
+        }
+        diagrams.insert(id.clone(), move diagram)
         summaries.insert(id.clone(), guide.summary.clone())
         coverage.insert(id.clone(), guide.sources.clone())
         pages.push(move page)
@@ -207,6 +221,7 @@ priv fn compile_catalog(manifest: Manifest, guides: Map<str, Guide>, web: str) -
     }
     diagrams.insert(home.id.clone(), tour(home, labels, summaries))
     pages.push(move home)
+    share_ideas(guides, mut diagrams)?
     validate_diagrams(diagrams, pages, revision, web)?
     Catalog { diagrams: move diagrams, pages: move pages, sources: move coverage, review: move review, active }
 }
