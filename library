@@ -7,6 +7,7 @@ usage() {
     cat <<'EOF'
 Usage: ./library [--local | --offline] [reader | map | graph | query TEXT | expand TEXT | duplicate TEXT | calls SYMBOL | lint]
        ./library [--local] ask PAGE QUESTION
+       ./library [--local | --offline] history [--source NAME ...] [--profile FILE] [--minimum N]
        ./library [--local] update | watch
 
 Fetch origin/main before opening the reader (default), graph or CLI.
@@ -18,6 +19,8 @@ KC_REPO defaults to this tool's checkout. KC_OUT defaults to .library inside it.
 KC_GUIDES selects a guide directory. Only this checkout uses guides/ by default.
 KC_WEB overrides the detected GitHub URL. Set it to an empty string to disable links.
 KC_INTERVAL defaults to 300. Set KC_PRUNE=0 to keep all snapshots.
+history uses Git only until --source is specified. Amp contacts the Amp service.
+KC_HISTORY_PAGES selects local history for the native reader. Set to empty to hide.
 EOF
 }
 
@@ -33,6 +36,7 @@ case $action in
     -h|--help) usage; exit 0 ;;
     query|expand|duplicate|calls) [[ $# -gt 0 ]] || { usage >&2; exit 2; } ;;
     ask) [[ $# -ge 2 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
+    history) ;;
     reader|map|graph|lint) [[ $# -eq 0 ]] || { usage >&2; exit 2; } ;;
     update|watch) [[ $# -eq 0 && $offline = 0 ]] || { usage >&2; exit 2; } ;;
     *) usage >&2; exit 2 ;;
@@ -68,6 +72,7 @@ if (( ! offline )) && ! refresh_snapshot >&2; then
 fi
 [[ -d $KC_OUT/current ]] || { echo "No snapshot at $KC_OUT/current. Run ./library update." >&2; exit 1; }
 vault="$(cd -- "$KC_OUT" && pwd -P)/current"
+export KC_HISTORY_PAGES=${KC_HISTORY_PAGES-"$KC_OUT/history-pages.json"}
 if (( offline )) && [[ $action != lint ]]; then "$kc" lint "$vault"; fi
 case $action in
     ask) page=$1; shift; printf '%s\n' "$*" | "$root/ask" "$vault" "$page" - ;;
@@ -75,5 +80,6 @@ case $action in
     map) exec "$root/bin/reader" "$vault" --graph ;;
     graph) exec open "$vault/graph.html" ;;
     lint) exec "$kc" lint "$vault" ;;
+    history) exec python3 "$root/history.py" "$@" ;;
     *) exec "$kc" "$action" "$vault" "$*" ;;
 esac

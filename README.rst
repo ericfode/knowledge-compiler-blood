@@ -70,6 +70,58 @@ Set ``KC_WEB=https://github.com/OWNER/REPO`` to override the origin or
 ``KC_WEB=''`` to disable external links. Local repositories without a
 recognized GitHub URL still support browsing, search and diagrams.
 
+Project history and recurring work
+----------------------------------
+
+Run ``./library --offline history`` to read Git history for the published
+revision. Reopen ``./library --offline reader`` and choose **History**.
+The timeline, day pages and proposed workers share the native search and
+graph. A new snapshot hides older history until you rebuild it. The reader
+disables Ask Codex on these pages. Use ``KC_HISTORY_PAGES=''`` to hide them.
+
+Each session source requires explicit selection. For example:
+
+.. code-block:: bash
+
+    ./library --offline history --minimum 4 --profile profile.json \
+      --source codex --source claude --source antigravity --source opencode
+
+``--offline`` selects the existing source snapshot. OpenCode uses its
+local CLI and service. ``--source amp`` contacts Amp to search and export
+your threads (up to 100 active and 100 archived). Codex and Antigravity
+use local SQLite stores; Claude Code uses the checkout's JSONL logs.
+These adapters depend on the installed versions' formats. Git trailers
+can link a session to a commit even without recorded actions. Dates are
+UTC. Session coverage is independent of the date of the indexed commit.
+
+An optional profile supplies a display name, per-tool action labels,
+ordered worker rules and notes pinned to unambiguous mainline hashes:
+
+.. code-block:: json
+
+    {
+      "name": "Example",
+      "tools": {"inventory": {"db.stock": "stock", "*": "inspect"}},
+      "roles": [{"name": "Reviewer", "actions": ["test"], "brief": "Check a change.", "tools": ["changes"]}],
+      "milestones": [{"commit": "abc123456", "note": "Introduced stock tracking."}]
+    }
+
+The adapter retains recognized actions, collapsing adjacent repetitions
+and splitting gaps over 30 minutes. ``bin/kc processes VAULT FILE`` accepts
+JSON with ``revision``, ``minimum`` (default 3 in the launcher, at least 2),
+``roles`` (name and actions) and ``sessions`` (id, root and episodes of
+action labels). A sequence of two to four steps counts once per independent
+root, including its children. The first rule matching any step names the
+proposed worker. Groups overlap. Activity shows attempts; results and
+deployments require separate evidence.
+
+``KC_OUT/history.html`` is a standalone explorer with links from patterns
+to example sessions. ``history.json`` contains the same evidence, including
+session IDs, commit subjects and counts. Keep both private. The compiler
+omits session text, tool inputs and outputs. ``history-pages.json`` holds
+the native summaries without session IDs. Only ``KC_INCLUDE_HISTORY=1
+./bundle OUTPUT_DIRECTORY`` includes those summaries in a Mac bundle.
+
 What the graph means
 --------------------
 

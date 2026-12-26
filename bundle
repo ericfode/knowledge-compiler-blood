@@ -20,9 +20,12 @@ cp assets/launch "$contents/MacOS/BloodLibrary"
 cp assets/Library.icns "$r/"
 cp -R LICENSE NOTICE licenses "$r/"
 cp bin/kc "$r/tool/bin/"
-cp assets/graph.html "$r/tool/assets/"
-cp library refresh ask "$r/tool/"
+cp assets/graph.html assets/history.html "$r/tool/assets/"
+cp library refresh ask history.py sessions.py "$r/tool/"
 cp "$snapshot/pages.json" "$snapshot/report.json" "$snapshot/sources.json" "$snapshot/diagrams.json" "$r/snapshot/"
+if [[ ${KC_INCLUDE_HISTORY:-0} = 1 ]]; then
+    cp "${KC_OUT:-$PWD/.library}/history-pages.json" "$r/snapshot/"
+fi
 cat >"$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

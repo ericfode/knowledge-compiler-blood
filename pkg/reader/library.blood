@@ -1,7 +1,7 @@
 namespace reader
 
 @derive(Copy, Eq)
-enum Shelf { Guides, Components, Sources }
+enum Shelf { Guides, Components, Sources, History }
 
 enum Msg {
     Graph { action: Survey }
@@ -55,6 +55,7 @@ fn Library.new(move pages: Vec<kc.Page>, move snapshot: Snapshot, entries: u64, 
     let network = Network.new(pages, positions)
     let s = Library { network, pages: move pages, docs, positions, titles, snapshot, entries, withheld }
     s.browse(.Guides)
+    if s.hits.is_empty() { s.browse(.History) }
     if s.hits.is_empty() { s.browse(.Components) }
     if s.hits.is_empty() { s.browse(.Sources) }
     let first = s.hits.get_cloned(0) ?? 0
@@ -76,6 +77,7 @@ fn Library.update(mut s: Library, move msg: Msg) {
             }
         }
         .Ask { action } => {
+            if Shelf.History.contains(s.pages[s.current].id) { return }
             if action is .Toggle { s.map.hide(); s.player.close() }
             s.ask.update(move action)
         }
@@ -118,7 +120,7 @@ fn Library.update(mut s: Library, move msg: Msg) {
 }
 
 fn Shelf.name(s: Shelf) -> str {
-    match s { .Guides => "Guides", .Components => "Components", .Sources => "Sources" }
+    match s { .Guides => "Guides", .Components => "Components", .Sources => "Sources", .History => "History" }
 }
 
 fn Shelf.contains(s: Shelf, id: str) -> bool {
@@ -126,6 +128,7 @@ fn Shelf.contains(s: Shelf, id: str) -> bool {
         .Guides => id.starts_with("wiki/concepts/")
         .Components => id.starts_with("wiki/entities/")
         .Sources => id.starts_with("wiki/sources/")
+        .History => id.starts_with("wiki/history/")
     }
 }
 

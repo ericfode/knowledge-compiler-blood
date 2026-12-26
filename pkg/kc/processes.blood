@@ -1,0 +1,111 @@
+namespace kc
+
+@derive(std.Json)
+priv struct Evidence {
+    revision: str
+    minimum: u64
+    roles: Vec<Role>
+    sessions: Vec<Session>
+}
+
+@derive(std.Json)
+priv struct Session {
+    id: str
+    root: str
+    episodes: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+priv struct Role { name: str, actions: Vec<str> }
+
+@derive(std.Json)
+priv struct Pattern {
+    steps: Vec<str>
+    support: u64
+    examples: Vec<str>
+    worker: str
+}
+
+@derive(std.Json)
+priv struct Worker { name: str, patterns: u64, roots: u64 }
+
+@derive(std.Json)
+priv struct Processes { patterns: Vec<Pattern>, workers: Vec<Worker> }
+
+priv struct Occurrences {
+    roots: Set<str>
+    examples: Vec<str>
+}
+
+priv fn processes(evidence: Evidence) -> Processes fails { Invalid } {
+    if evidence.minimum < 2 { fail Invalid { reason: "Need at least two independent sessions" } }
+    let ids = Set.new<str>()
+    let counts = Map.new<str, Occurrences>()
+    for session in evidence.sessions {
+        if session.root.is_empty() || session.id.is_empty() || !ids.insert(session.id.clone()) {
+            fail Invalid { reason: "Expected distinct sessions and a root for each one" }
+        }
+        for episode in session.episodes {
+            count_windows(session, episode, mut counts)?
+        }
+    }
+    let patterns: Vec<Pattern> = []
+    let groups = Map.new<str, Set<str>>()
+    for key in counts.keys_view() {
+        let .Some(found) = counts.get_view(key) else { continue }
+        if found.roots.len() < evidence.minimum { continue }
+        let steps = key.split("/")
+        let worker = owner(evidence.roles, steps)
+        let roots = groups.remove(worker) ?? Set.new<str>()
+        for root in found.roots.items_view() { let _ = roots.insert(root.clone()) }
+        groups.insert(worker.clone(), move roots)
+        patterns.push(Pattern { steps, support: found.roots.len(), examples: found.examples.clone(), worker })
+    }
+    patterns.sort_by { a, b =>
+        if a.support != b.support { if a.support > b.support { .Less } else { .Greater } }
+        else if a.steps.len() != b.steps.len() { if a.steps.len() > b.steps.len() { .Less } else { .Greater } }
+        else { std.text.cmp(std.text.join(a.steps, "/"), std.text.join(b.steps, "/")) }
+    }
+    let workers: Vec<Worker> = []
+    for name in groups.keys_view() {
+        let .Some(roots) = groups.get_view(name) else { continue }
+        workers.push(Worker { name: name.clone(), patterns: patterns.count { p => p.worker == name }, roots: roots.len() })
+    }
+    workers.sort_by { a, b =>
+        if a.roots == b.roots { std.text.cmp(a.name, b.name) }
+        else if a.roots > b.roots { .Less } else { .Greater }
+    }
+    Processes { patterns, workers }
+}
+
+priv fn count_windows(session: Session, episode: Vec<str>, mut counts: Map<str, Occurrences>) fails { Invalid } {
+    let steps: Vec<str> = []
+    for step in episode {
+        if step.is_empty() || step.len() > 64 { fail Invalid { reason: "Expected a short action name" } }
+        for c in step.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+                fail Invalid { reason: "Actions must be labels, without arguments" }
+            }
+        }
+        if steps.is_empty() || steps[steps.len() - 1] != step { steps.push(step.clone()) }
+    }
+    for start in 0..steps.len() {
+        let key = steps[start].clone()
+        for end in (start + 1)..std.num.min(steps.len(), start + 4) {
+            key.push("/")
+            key.push(steps[end])
+            let found = counts.remove(key) ?? Occurrences { roots: Set.new(), examples: [] }
+            if found.roots.insert(session.root.clone()) && found.examples.len() < 5 {
+                found.examples.push(session.id.clone())
+            }
+            counts.insert(key.clone(), move found)
+        }
+    }
+}
+
+priv fn owner(roles: Vec<Role>, steps: Vec<str>) -> str {
+    for role in roles {
+        if steps.any({ step => role.actions.contains(step) }) { return role.name.clone() }
+    }
+    "unassigned"
+}

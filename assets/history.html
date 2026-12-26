@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Project history</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f4ef;color:#182e39;font:15px/1.52 system-ui,sans-serif}
+main{width:min(1180px,94%);margin:auto;padding-bottom:55px}
+header,.line,nav,.tabs,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:28px 0 18px;border-bottom:1px solid #bac6c7}
+h1,h2,p{margin:0}
+h1{font:normal clamp(32px,5vw,53px)/1.2 Georgia,serif;letter-spacing:-.04em}
+h2{font:normal 29px Georgia,serif;margin:18px 0 8px}
+small,code,.minor{color:#546971;font:12px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}
+.tag{color:#0a6c68;font:bold 11px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
+.numbers{display:flex;flex-wrap:wrap;gap:3.8vw;padding:16px 0}
+.numbers b{display:block;font-size:25px;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+button,select,input{font:inherit;color:inherit;cursor:pointer;border:1px solid #ccd4d2;border-radius:6px;padding:7px 12px;background:#fffefa}
+button:hover,select:hover{border-color:#086766}
+button[aria-pressed=true]{color:white;background:#104c52;border-color:#104c52}
+:focus-visible{outline:3px solid #db8b39;outline-offset:2px}
+.board{background:#fffefa;border:1px solid #d9dedd;padding:17px 20px;border-radius:10px}
+#days{display:flex;height:94px;gap:3px;margin:14px 0 5px;align-items:stretch}
+#days button{display:flex;align-items:end;justify-content:center;gap:2px;flex:1;min-width:0;border-radius:3px;background:#edf1ee;padding:0 2px;border:0}
+#days button[aria-pressed=true],#days button:hover{outline:2px solid #172d3a}
+i{display:inline-block;width:10px;height:10px;background:#157974;border-radius:2px}
+#days i{flex:1}
+i.gold{background:#c57c30}
+nav{margin:24px 0 12px}
+.tabs{gap:5px}
+input[type=search]{width:min(300px,100%);cursor:text}
+article{border-bottom:1px solid #d7deda;display:grid;grid-template-columns:144px 1fr;gap:20px;padding:15px 0;overflow-wrap:anywhere}
+article:last-child{border:0}
+article p{max-width:80ch}
+article strong{font-size:16px}
+details{margin-top:12px}
+summary{cursor:pointer;color:#106360}
+.controls{justify-content:start;margin:12px 0}
+#more{margin:14px auto}
+#list{padding:5px 19px}
+.pill{display:inline-block;background:#e5efec;border-radius:4px;color:#19544f;padding:4px 9px;margin:2px 0}
+.examples button{font:12px ui-monospace,monospace;max-width:100%;overflow-wrap:anywhere;margin:3px}
+footer{margin-top:14px}
+@media(max-width:670px){article{grid-template-columns:1fr;gap:4px}.tabs button{padding:6px}.numbers{gap:13px}#days{gap:1px}#days button{gap:0;padding:0}.board{padding:12px}}
+</style>
+<main>
+  <header><div><div class="tag">Knowledge compiler &nbsp; / &nbsp; local snapshot</div><h1 id="name"></h1></div><span class="minor" id="version"></span></header>
+  <div class="numbers" id="numbers"></div>
+  <section class="board">
+    <div class="line"><div><i></i> Mainline commits &nbsp; <i class="gold"></i> Session records</div><small id="legend"></small></div>
+    <div id="days"></div><div class="line minor" id="dates"></div>
+  </section>
+  <nav><div class="tabs" id="tabs"></div><input type="search" id="find" placeholder="Filter this view…" aria-label="Filter this view"></nav>
+  <div id="controls" class="controls"></div>
+  <div class="board" id="list"></div><button id="more">Show more</button>
+  <footer><p id="note"></p><details><summary>Coverage and counting rules</summary><div id="sources"></div></details></footer>
+</main>
+<script id="data" type="application/json">__HISTORY__</script>
+<script>
+const $=id=>document.getElementById(id), d=JSON.parse($("data").textContent)
+function node(parent,tag,text,cls){const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;parent.append(el);return el}
+function button(parent,title,click,pressed){const b=node(parent,"button",title);b.onclick=click;if(pressed!==undefined)b.setAttribute("aria-pressed",pressed);return b}
+const fmt=n=>n.toLocaleString("en-US")
+const roots=new Set(d.sessions.filter(s=>s.coverage==="actions").map(s=>s.root))
+$("name").textContent=document.title=d.project+" / History"
+$("version").textContent=`${d.revision.slice(0,10)} · ${d.generated.slice(0,16).replace("T"," ")} UTC`
+for(const [label,count] of [["mainline commits",d.timeline.length],["session records",d.sessions.length],["roots with actions",roots.size],["sequences",d.patterns.length],["worker groups",d.workers.length]]){
+ const x=node($("numbers"),"div","");node(x,"b",fmt(count));node(x,"span",label,"minor")
+}
+const dates=new Map()
+for(const [i,group] of [d.timeline,d.sessions].entries())for(const item of group){
+ if(!dates.has(item.date))dates.set(item.date,[0,0]);dates.get(item.date)[i]++
+}
+const sorted=[...dates.keys()].sort(), peak=Math.max(1,...[...dates.values()].flat())
+let tab=d.milestones.length?"Milestones":"Changes",filterDate="",role="",source="",limit=30,minimum=d.minimum
+function show(next,query="",date=""){tab=next;filterDate=date;source="";$("find").value=query;limit=30;render()}
+function chart(){
+ $("days").replaceChildren()
+ for(const date of sorted){
+  const [c,s]=dates.get(date), title=`${date}  ·  ${c} commits  ·  ${s} sessions`
+  const b=button($("days"),"",()=>show(c?"Changes":"Sessions","",filterDate===date?"":date),filterDate===date)
+  b.title=title;b.setAttribute("aria-label",title);b.onmouseenter=b.onfocus=()=>{$("legend").textContent=title}
+  for(const [i,count] of [c,s].entries())node(b,"i","",i?"gold":"").style.height=(count?Math.max(3,100*count/peak):0)+"%"
+ }
+ $("legend").textContent=filterDate||"Choose an active day · UTC"
+ $("dates").replaceChildren();for(const key of [sorted[0],sorted.at(-1)])node($("dates"),"span",key)
+}
+function render(){
+ chart();$("tabs").replaceChildren();$("controls").replaceChildren();$("list").replaceChildren()
+ for(const title of ["Milestones","Changes","Sessions","Workers"])button($("tabs"),title,()=>show(title,"",["Changes","Sessions"].includes(title)?filterDate:""),tab===title)
+ if(filterDate)button($("controls"),filterDate+" ×",()=>show(tab))
+ const workers=tab==="Workers",sessions=tab==="Sessions",highlights=tab==="Milestones"
+ if(sessions){
+  const picker=node($("controls"),"select","")
+  picker.setAttribute("aria-label","Session source")
+  node(picker,"option","All sources").value=""
+  for(const key of [...sources.keys()].sort())node(picker,"option",key).value=key
+  picker.value=source
+  picker.onchange=()=>{source=picker.value;limit=30;render()}
+ }
+ if(workers){
+  button($("controls"),"All workers",()=>{role="";show(tab)},!role)
+  for(const w of d.workers)button($("controls"),`${w.name} · ${w.roots}`,()=>{role=w.name;show(tab)},role===w.name)
+  const selected=d.workers.find(w=>w.name===role)
+  if(selected?.brief){
+   const block=node($("controls"),"div","", "board")
+   node(block,"p",selected.brief)
+   node(block,"div","Suggested tools · "+selected.tools.join(" / "),"minor")
+  }
+  const label=node($("controls"),"label","Minimum roots ");const input=node(label,"input","")
+  input.type="number";input.min=d.minimum;input.max=roots.size||d.minimum;input.value=minimum
+  input.onchange=()=>{minimum=Math.max(d.minimum,input.valueAsNumber||0);limit=30;render()}
+ }
+ const items=workers?d.patterns:sessions?d.sessions.slice().reverse():highlights?d.milestones:d.timeline
+ const q=$("find").value.toLowerCase()
+ const found=items.filter(x=>(!workers||((!role||role===x.worker)&&x.support>=minimum))&&(!source||x.id.startsWith(source+":"))&&(!filterDate||x.date===filterDate)&&JSON.stringify(x).toLowerCase().includes(q))
+ if(sessions&&q)found.sort((a,b)=>Number(b.id.toLowerCase()===q)-Number(a.id.toLowerCase()===q))
+ node($("controls"),"small",`${fmt(found.length)} results`)
+ if(!found.length)node($("list"),"p","No matches in this view. Clear the filter or select another view.")
+ for(const x of found.slice(0,limit)){
+  const line=node($("list"),"article",""),left=node(line,"div",""),right=node(line,"div","")
+  if(workers){
+   node(left,"strong",fmt(x.support)+" roots");node(left,"div",x.worker,"minor")
+   x.steps.forEach((step,i)=>{if(i)node(right,"span"," → ");node(right,"span",step,"pill")})
+   const details=node(right,"details","","examples")
+   node(details,"summary","Inspect examples")
+   x.examples.forEach((id,i)=>{
+    const c=x.context[i]
+    const line=node(details,"div","")
+    button(line,`${c.date} · ${id}`,()=>show("Sessions",id))
+    node(line,"small",`${c.before||"start"} → [${x.steps.join(" → ")}] → ${c.after||"end"}`)
+   })
+  }else{
+   node(left,"strong",x.date);node(left,"div",sessions?x.coverage:x.sha.slice(0,10),"minor")
+   if(sessions){
+    node(right,"strong",x.id)
+    if(x.root!==x.id)node(right,"div","Parent task · "+x.root,"minor")
+    node(right,"div",Object.entries(x.actions).sort((a,b)=>b[1]-a[1]).map(([key,n])=>`${key} × ${n}`).join("  ·  "),"minor")
+    if(x.links.length)node(right,"div","Commit references · "+x.links.map(c=>c.slice(0,10)).join(" "),"minor")
+   }else{
+    if(x.note)node(right,"p",x.note)
+    node(right,"div",x.title,x.note?"minor":"")
+   }
+  }
+ }
+ $("more").hidden=found.length<=limit
+ $("note").textContent=workers?"Select a proposed role to see its recurring sequences. Counts use distinct roots and can overlap. Examples identify recorded attempts.":sessions?"Actions count consecutive runs. Commit-only dates show the first linked commit. Metadata records have no classified actions.":"Mainline history follows Git’s first parent. Session activity on the same date does not establish authorship or deployment."
+}
+$("more").onclick=()=>{limit+=50;render()};$("find").oninput=()=>{limit=30;render()}
+const sources=new Map()
+for(const s of d.sessions){
+ const name=s.id.split(":")[0];if(!sources.has(name))sources.set(name,{actions:0,metadata:0,commit:0});sources.get(name)[s.coverage]++
+}
+for(const [name,c] of [...sources].sort())node($("sources"),"div",`${name}: ${c.actions} with actions · ${c.metadata} metadata only · ${c.commit} commit only`,"minor")
+node($("sources"),"p",`${fmt(d.commits)} reachable commits. ${fmt(d.library.entries)} indexed entries, ${fmt(d.library.tests)} test declarations. Only recognized calls contribute. Consecutive identical steps collapse. Gaps over 30 minutes break a sequence. Each root contributes at most once per sequence, including delegated work. The first matching profile rule proposes a worker. No worker runs here.`)
+for(const [key,n] of Object.entries(d.skipped))node($("sources"),"div",`${key}: ${fmt(n)}`,"minor")
+render()
+</script>
+</html>

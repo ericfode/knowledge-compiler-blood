@@ -15,8 +15,10 @@ fn sidebar(s: Library, mut v: ui.View<Msg>, box: bm_layout.Rect, theme: bm_theme
             v.on_key(.Escape, ui.Mods {}, Msg.Clear)
             v.row("shelves", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 3.0, align: .Center }) { mut v =>
                 if s.query == "" {
-                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources] {
-                        button(mut v, shelf.name(), shelf.name(), if shelf == .Components { .Fixed(106.0) } else { .Fill }, s.shelf == shelf, theme, .Browse(shelf))
+                    for shelf in [Shelf.Guides, Shelf.Components, Shelf.Sources, Shelf.History] {
+                        if shelf == .History && !s.positions.contains("wiki/history/timeline.md") { continue }
+                        let caption = if shelf == .Components && s.positions.contains("wiki/history/timeline.md") { "Parts" } else { shelf.name() }
+                        button(mut v, shelf.name(), caption, if caption == "Components" { .Fixed(106.0) } else { .Fill }, s.shelf == shelf, theme, .Browse(shelf))
                     }
                 } else {
                     let name = if s.fuzzy && !s.hits.is_empty() { "title matches" } else if s.hits.len() == 1 { "result" } else { "results" }
@@ -54,7 +56,7 @@ priv fn hit(mut v: ui.View<Msg>, page: kc.Page, at: u64, active: bool, w: f32, t
     })
     let tags = page.tags.lines()
     let group = if tags.len() > 1 { tags[1].clone() } else { "repository" }
-    let kind = if Shelf.Guides.contains(page.id) { std.text.upper(group) } else if Shelf.Components.contains(page.id) { "COMPONENT" } else { "DIRECTORY" }
+    let kind = if Shelf.Guides.contains(page.id) || Shelf.History.contains(page.id) { std.text.upper(group) } else if Shelf.Components.contains(page.id) { "COMPONENT" } else { "DIRECTORY" }
     let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     let lines = wrap(mut v, page.title, font, w - 32.0, 2)
     let height: f32 = if lines.contains("\n") { 76.0 } else { 58.0 }
